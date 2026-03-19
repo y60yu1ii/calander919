@@ -1,279 +1,483 @@
 <!doctype html>
 <html lang="zh-Hant">
+
 <head>
   <meta charset="utf-8" />
   <title>空間借用申請｜日曆</title>
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="color-scheme" content="light dark" />
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%234f46e5'/%3E%3Cpath d='M18 22h28v6H18zm0 12h20v6H18z' fill='white'/%3E%3C/svg%3E" />
+  <link rel="icon"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%234f46e5'/%3E%3Cpath d='M18 22h28v6H18zm0 12h20v6H18z' fill='white'/%3E%3C/svg%3E" />
 
   <style>
-    :root { --bg:#0b0c0f; --fg:#e7e7ea; --muted:#9aa0a6; --acc:#4f46e5; --ok:#16a34a; --err:#dc2626; --bd:#2a2d36; }
-    @media (prefers-color-scheme: light){ :root { --bg:#f8fafc; --fg:#0b0c0f; --muted:#475569; --bd:#e5e7eb; } }
-    *{box-sizing:border-box}
-    html, body { height: 100%; }
-    body{
-      margin:0;background:var(--bg);color:var(--fg);
-      font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans","Helvetica Neue",Arial,"Apple Color Emoji","Segoe UI Emoji";
-    }
-    .wrap{max-width:1400px;margin:0 auto;padding:24px;height:100%}
-    .title{font-size:22px;font-weight:700;margin-bottom:8px}
-
-    /* 關鍵：20% / 80%，並讓網格撐滿視窗高度 */
-    .grid{
-      display:grid;
-      grid-template-columns: 20% 80%;
-      gap:24px;
-      height: calc(100dvh - 120px); /* 視窗高扣掉上方標題區域 */
-      min-height: 520px;
-    }
-    @media (max-width: 900px){
-      .grid{ grid-template-columns: 1fr; height:auto; }
+    :root {
+      --bg: #0b0c0f;
+      --fg: #e7e7ea;
+      --muted: #9aa0a6;
+      --acc: #4f46e5;
+      --acc-strong: #4338ca;
+      --ok: #16a34a;
+      --err: #dc2626;
+      --bd: #2a2d36;
+      --card: rgba(255, 255, 255, .04);
+      --field-bg: rgba(0, 0, 0, .10);
+      --shadow: 0 10px 30px rgba(0, 0, 0, .18);
     }
 
-    .card{
-      background:rgba(255,255,255,.04);
-      border:1px solid var(--bd);
-      border-radius:14px;
-      padding:18px;
-      display:flex;
-      flex-direction:column;
-      min-height:0; /* 讓子層可正確縮放 */
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f8fafc;
+        --fg: #0b0c0f;
+        --muted: #475569;
+        --bd: #e5e7eb;
+        --card: rgba(255, 255, 255, .82);
+        --field-bg: rgba(255, 255, 255, .8);
+        --shadow: 0 10px 30px rgba(15, 23, 42, .08);
+      }
     }
 
-    label{display:block;font-weight:600;margin:10px 0 6px}
-    .row{display:flex;gap:12px}
-    .row>*{flex:1}
-
-    input,textarea{
-      width:100%;padding:10px 12px;border:1px solid var(--bd);
-      border-radius:10px;background:transparent;color:var(--fg);outline:none;font:inherit
+    * {
+      box-sizing: border-box;
     }
-    textarea{min-height:88px;resize:vertical}
 
-    .btns{display:flex;gap:10px;margin-top:14px}
-    button{appearance:none;border:1px solid var(--bd);background:var(--acc);color:white;padding:10px 14px;border-radius:10px;font-weight:700;cursor:pointer}
-    button.secondary{background:transparent;color:var(--fg)}
-    button:disabled{opacity:.7;cursor:not-allowed}
-
-    .msg{margin-top:10px;font-size:14px}
-    .ok{color:var(--ok)} .err{color:var(--err)}
-
-    /* 右側卡片讓 iframe 填滿 */
-    .calendar-card{ padding:0; }
-    .calendar-card > .header {
-      padding:14px 18px; border-bottom:1px solid var(--bd);
-      font-weight:600; color:var(--muted);
+    html,
+    body {
+      min-height: 100%;
+      margin: 0;
     }
+
+    body {
+      background:
+        radial-gradient(circle at top left, rgba(79, 70, 229, .12), transparent 28%),
+        radial-gradient(circle at bottom right, rgba(79, 70, 229, .08), transparent 24%),
+        var(--bg);
+      color: var(--fg);
+      font: 16px/1.5 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+
+    .wrap {
+      max-width: 1400px;
+      margin: 0 auto;
+      padding:
+        max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+      min-height: 100dvh;
+    }
+
+    .header-area {
+      margin-bottom: 16px;
+    }
+
+    .title {
+      font-size: clamp(24px, 4vw, 32px);
+      line-height: 1.2;
+      font-weight: 800;
+      letter-spacing: -.02em;
+      margin-bottom: 6px;
+    }
+
+    .sub {
+      font-size: 14px;
+      color: var(--muted);
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: minmax(320px, 400px) minmax(0, 1fr);
+      gap: 20px;
+      align-items: start;
+      min-height: calc(100dvh - 160px);
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--bd);
+      border-radius: 20px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      overflow: hidden;
+      box-shadow: var(--shadow);
+      backdrop-filter: blur(10px);
+    }
+
+    .form-card {
+      gap: 2px;
+    }
+
+    .section-label {
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 6px;
+    }
+
+    label {
+      display: block;
+      font-weight: 700;
+      margin: 12px 0 6px;
+      font-size: 14px;
+    }
+
+    .field-group {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+
+    .field {
+      min-width: 0;
+    }
+
+    input,
+    textarea,
+    button {
+      font: inherit;
+    }
+
+    input,
+    textarea {
+      width: 100%;
+      min-height: 48px;
+      padding: 12px 14px;
+      border: 1px solid var(--bd);
+      border-radius: 12px;
+      background: var(--field-bg);
+      color: var(--fg);
+      outline: none;
+      transition: border-color 0.2s, box-shadow 0.2s, transform 0.05s;
+      appearance: none;
+      -webkit-appearance: none;
+    }
+
+    input::placeholder,
+    textarea::placeholder {
+      color: var(--muted);
+    }
+
+    input:focus,
+    textarea:focus {
+      border-color: var(--acc);
+      box-shadow: 0 0 0 4px rgba(79, 70, 229, .14);
+    }
+
+    textarea {
+      min-height: 104px;
+      resize: vertical;
+    }
+
+    .readonly-box {
+      min-height: 48px;
+      display: flex;
+      align-items: center;
+      padding: 12px 14px;
+      border: 1px solid var(--bd);
+      border-radius: 12px;
+      background: rgba(255, 255, 255, .06);
+      font-size: 15px;
+    }
+
+    .hint {
+      font-size: 12px;
+      color: var(--muted);
+      margin: -2px 0 8px 2px;
+      line-height: 1.45;
+      display: block;
+    }
+
+    .btns {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-top: 18px;
+      position: sticky;
+      bottom: 0;
+      background: linear-gradient(to bottom, rgba(0, 0, 0, 0), var(--bg) 20%);
+      padding-top: 10px;
+    }
+
+    button {
+      min-height: 50px;
+      border: none;
+      border-radius: 12px;
+      font-weight: 800;
+      cursor: pointer;
+      transition: transform 0.06s, opacity 0.2s, background-color 0.2s, border-color 0.2s;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    button:active {
+      transform: scale(0.99);
+    }
+
+    #apply {
+      background: var(--acc);
+      color: #fff;
+    }
+
+    #apply:hover:not(:disabled) {
+      background: var(--acc-strong);
+    }
+
+    button.secondary {
+      background: transparent;
+      border: 1px solid var(--bd);
+      color: var(--fg);
+    }
+
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+      transform: none;
+    }
+
+    .msg {
+      margin-top: 12px;
+      font-size: 14px;
+      text-align: center;
+      min-height: 1.5em;
+      word-break: break-word;
+    }
+
+    .ok {
+      color: var(--ok);
+    }
+
+    .err {
+      color: var(--err);
+    }
+
+    .calendar-card {
+      padding: 0;
+      min-height: 680px;
+    }
+
+    .calendar-head {
+      padding: 16px 18px 12px;
+      border-bottom: 1px solid var(--bd);
+    }
+
+    .calendar-title {
+      font-weight: 800;
+      font-size: 16px;
+      margin: 0 0 4px;
+    }
+
+    .calendar-sub {
+      font-size: 13px;
+      color: var(--muted);
+      margin: 0;
+    }
+
     .calendar-card .body {
-      flex:1; min-height:0; display:flex; flex-direction:column; padding:18px;
-    }
-    iframe{
-      flex:1; width:100%;
-      border:1px solid var(--bd);
-      border-radius:14px;
-      background:#fff;
-      min-height:0; /* 配合 flex:1 正確填滿 */
+      flex: 1;
+      display: flex;
+      min-height: 0;
     }
 
-    .badge{display:inline-block;padding:2px 8px;border-radius:999px;background:rgba(79,70,229,.12);color:var(--acc);font-size:12px;margin-left:8px}
-    .readonly{padding:10px 12px;border:1px solid var(--bd);border-radius:10px;background:rgba(255,255,255,.06)}
-    .field { margin-top: 10px; }
-    input[type="time"], input[type="date"] { min-width: 0; }
+    iframe {
+      flex: 1;
+      width: 100%;
+      min-height: 0;
+      border: none;
+      background: #fff;
+      border-radius: 0 0 20px 20px;
+    }
 
-    /* === Spinner 遮罩 === */
     .overlay {
-      position: fixed; inset: 0;
-      background: rgba(0,0,0,.35);
-      display: none; align-items: center; justify-content: center;
-      z-index: 9999; backdrop-filter: blur(2px);
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, .62);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 9999;
+      backdrop-filter: blur(4px);
+      padding: 24px;
     }
-    .overlay.show { display: flex; }
+
+    .overlay.show {
+      display: flex;
+    }
+
+    .overlay-panel {
+      min-width: 220px;
+      max-width: 92vw;
+      text-align: center;
+      color: white;
+      background: rgba(17, 24, 39, .7);
+      border: 1px solid rgba(255, 255, 255, .1);
+      border-radius: 18px;
+      padding: 24px 20px;
+      box-shadow: var(--shadow);
+    }
+
     .spinner {
-      width: 56px; height: 56px; border-radius: 50%;
-      border: 6px solid rgba(255,255,255,.25);
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      border: 4px solid rgba(255, 255, 255, .14);
       border-top-color: var(--acc);
-      animation: spin 1s linear infinite;
+      animation: spin 0.8s linear infinite;
+      margin: 0 auto 10px;
     }
-    .overlay-text { margin-top: 12px; color: #fff; font-weight: 600; text-align:center; }
-    @keyframes spin { to { transform: rotate(360deg); } }
+
+    @keyframes spin {
+      to {
+        transform: rotate(360deg);
+      }
+    }
+
+    @media (max-width: 1024px) {
+      .grid {
+        grid-template-columns: 1fr;
+        min-height: auto;
+      }
+
+      .calendar-card {
+        min-height: 560px;
+      }
+    }
+
+    @media (max-width: 720px) {
+      .wrap {
+        padding:
+          max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+      }
+
+      .header-area {
+        margin-bottom: 12px;
+      }
+
+      .title {
+        font-size: 22px;
+      }
+
+      .sub {
+        font-size: 13px;
+      }
+
+      .card {
+        border-radius: 18px;
+        padding: 16px;
+      }
+
+      .field-group {
+        grid-template-columns: 1fr;
+      }
+
+      .btns {
+        grid-template-columns: 1fr;
+      }
+
+      .calendar-card {
+        min-height: 420px;
+        height: 62dvh;
+      }
+
+      .calendar-head {
+        padding: 14px 14px 10px;
+      }
+
+      iframe {
+        border-radius: 0 0 18px 18px;
+      }
+    }
+
+    @media (max-width: 420px) {
+      body {
+        font-size: 15px;
+      }
+
+      .title {
+        font-size: 20px;
+      }
+
+      input,
+      textarea,
+      .readonly-box,
+      button {
+        min-height: 46px;
+      }
+
+      textarea {
+        min-height: 96px;
+      }
+
+      .calendar-card {
+        height: 56dvh;
+        min-height: 360px;
+      }
+
+      .hp {
+        position: absolute;
+        left: -9999px;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+      }
+    }
   </style>
-
-  <script>
-    // === 參數 ===
-    const GAS_EXEC = "https://script.google.com/macros/s/AKfycbzn6qkBpvRlr8TfGxS_typy0_Uee1Aji1pX09__1knD1-8gIyO5kyar2wn0VX9iyEYyag/exec"; // doGet 支援 JSONP
-    const CALENDAR_ID = "mrbvtan5n92eo5icii8l7cns8c@group.calendar.google.com";
-    const CALENDAR_EMBED_SRC = "https://calendar.google.com/calendar/embed?src=mrbvtan5n92eo5icii8l7cns8c%40group.calendar.google.com&ctz=Asia%2FTaipei";
-    const FIXED_LOCATION = "北平二街";
-    const TZ = "Asia/Taipei";
-
-    const $ = sel => document.querySelector(sel);
-    const todayStr = () => {
-      const d = new Date();
-      return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
-    };
-
-    // 控制按鈕鎖定 & spinner
-    let _locked = false;
-    function setLocked(disabled){
-      _locked = !!disabled;
-      updateApplyEnabled();
-      $("#reset").disabled = _locked;
-    }
-    function showMsg(text, ok=true){ const n=$(".msg"); n.className=`msg ${ok?"ok":"err"}`; n.textContent=text; }
-    function refreshCalendar(){
-      const el = $("#cal"); const u = new URL(el.src);
-      u.searchParams.set("_", Date.now().toString()); el.src = u.toString();
-    }
-    function showSpinner(show){
-      const ov = $("#overlay");
-      if (show){ ov.classList.add("show"); document.body.setAttribute("aria-busy","true"); }
-      else { ov.classList.remove("show"); document.body.removeAttribute("aria-busy"); }
-    }
-
-    // JSONP：用 <script> 避免 CORS
-    function jsonp(url, params = {}, timeoutMs = 12000){
-      return new Promise((resolve, reject) => {
-        const cbName = `__jsonp_cb_${Date.now()}_${Math.floor(Math.random()*1e6)}`;
-        const cleanup = () => {
-          delete window[cbName];
-          if (script && script.parentNode) script.parentNode.removeChild(script);
-          if (timer) clearTimeout(timer);
-        };
-        window[cbName] = (data) => { cleanup(); resolve(data); };
-        const q = new URLSearchParams({ ...params, callback: cbName });
-        const src = url + (url.includes("?") ? "&" : "?") + q.toString();
-        const script = document.createElement("script");
-        script.src = src; script.async = true;
-        script.onerror = () => { cleanup(); reject(new Error("JSONP 載入失敗")); };
-        const timer = setTimeout(() => { cleanup(); reject(new Error("JSONP 逾時")); }, timeoutMs);
-        document.head.appendChild(script);
-      });
-    }
-
-    // 根據 email 是否有效來啟用/停用送出按鈕
-    function isEmailValid(){
-      const el = $("#email");
-      const ok = el.value.trim().length > 0 && el.checkValidity();
-      return ok;
-    }
-    function updateApplyEnabled(){
-      $("#apply").disabled = _locked || !isEmailValid();
-    }
-
-    document.addEventListener("DOMContentLoaded", () => {
-      // 預設值
-      $("#date").value = todayStr();
-      $("#start").value = "19:00";
-      $("#end").value   = "22:00";
-      $("#location").textContent = FIXED_LOCATION;
-
-      // 載入日曆
-      $("#cal").src = CALENDAR_EMBED_SRC;
-
-      // email 輸入變更時即時控制按鈕狀態
-      $("#email").addEventListener("input", updateApplyEnabled);
-      // 初始狀態：未填 email 時不可送出
-      updateApplyEnabled();
-
-      // 送出申請（doGet + JSONP）
-      $("#apply").addEventListener("click", async () => {
-        $(".msg").textContent = "";
-
-        const title = $("#title").value.trim();
-        const date = $("#date").value;
-        const startTime = $("#start").value;
-        const endTime = $("#end").value;
-        const applicantEmail = $("#email").value.trim();
-        const description = $("#desc").value.trim();
-
-        if (!title) return showMsg("請輸入標題", false);
-        if (!date || !startTime || !endTime) return showMsg("請選擇日期與時間", false);
-        if (!isEmailValid()) return showMsg("請輸入有效的 Email", false);
-
-        setLocked(true);
-        showSpinner(true);
-        try {
-          const res = await jsonp(GAS_EXEC, {
-            action: "create",
-            calendarId: CALENDAR_ID,
-            title, date, startTime, endTime,
-            location: FIXED_LOCATION, description, applicantEmail, tz: TZ
-          });
-          if (res && res.ok) {
-            showMsg("已送出申請！系統已標記為「申請中」，審核後會寄信通知。");
-            refreshCalendar();
-            $("#title").value = ""; $("#desc").value = "";
-          } else {
-            showMsg((res && res.error) || "送出失敗", false);
-            console.error("create error:", res);
-          }
-        } catch (err) {
-          showMsg("連線失敗，請稍後再試", false);
-          console.error(err);
-        } finally {
-          showSpinner(false);
-          setLocked(false); // 會自動依 email 有效性啟用/停用送出按鈕
-        }
-      });
-
-      // 清除
-      $("#reset").addEventListener("click", () => {
-        $("#title").value = "";
-        $("#desc").value  = "";
-        $("#email").value = "";
-        $("#date").value  = todayStr();
-        $("#start").value = "19:00";
-        document.getElementById("end").value = "22:00";
-        $(".msg").textContent = "";
-        updateApplyEnabled(); // 清空 email 後再次停用送出
-      });
-    });
-  </script>
 </head>
 
 <body>
   <div class="wrap">
-    <div class="title">微行星聲樂藝術空間借用申請 </div>
-    <div class="sub">填寫申請資訊 → 送出後日曆會出現一筆「(申請中) …」事件；審核通過會自動移除前綴並寄信通知。</div>
-
+    <div class="header-area">
+      <div class="title">微行星聲樂藝術空間借用</div>
+      <div class="sub">請選擇時間並填寫資訊，送出後請靜候審核通知。</div>
+    </div>
+    <div class="hp" aria-hidden="true">
+      <label for="website">Website</label>
+      <input id="website" name="website" tabindex="-1" autocomplete="off" />
+    </div>
     <div class="grid">
-      <!-- 左：申請表單（20%） -->
-      <div class="card">
-        <label for="title">標題</label>
-        <input id="title" placeholder="格式：單位-活動名稱" />
+      <div class="card form-card">
+        <div class="section-label">申請表單</div>
 
-        <label for="date">日期</label>
+        <label for="title">活動標題</label>
+        <input id="title" placeholder="單位 - 活動名稱" autocomplete="organization" />
+
+        <label for="date">預約日期</label>
         <input id="date" type="date" />
 
-        <div class="field">
-          <label for="start">開始時間</label>
-          <input id="start" type="time" />
+        <div class="field-group">
+          <div class="field">
+            <label for="start">開始時間</label>
+            <input id="start" type="time" />
+          </div>
+          <div class="field">
+            <label for="end">結束時間</label>
+            <input id="end" type="time" />
+          </div>
         </div>
 
-        <div class="field">
-          <label for="end">結束時間</label>
-          <input id="end" type="time" />
-        </div>
+        <label for="location">借用地點</label>
+        <div id="location" class="readonly-box" aria-readonly="true">北平二街</div>
 
-        <label>地點</label>
-        <div id="location" class="readonly">北平二街</div>
+        <label for="email">申請人 Email*</label>
+        <span class="hint">請務必填寫，後續金額與細節會利用信箱討論</span>
+        <input id="email" type="email" inputmode="email" autocomplete="email" placeholder="example@mail.com" required />
 
-        <label for="email">申請人 Email (必填)</label>
-        <input id="email" type="email" placeholder="name@example.com" required />
-
-        <label for="desc">備註</label>
-        <textarea id="desc" placeholder="捐款收據抬頭、統編、預計人數、設備需求"></textarea>
+        <label for="desc">備註資訊</label>
+        <textarea id="desc" placeholder="收據抬頭、統編、預計人數等"></textarea>
 
         <div class="btns">
           <button id="apply" disabled>送出申請</button>
           <button id="reset" class="secondary" type="button">清除</button>
         </div>
-        <div class="msg" aria-live="polite"></div>
+
+        <div class="msg" id="msg-box" aria-live="polite"></div>
       </div>
 
-      <!-- 右：日曆（80%） -->
       <div class="card calendar-card">
+        <div class="calendar-head">
+          <p class="calendar-title">場地日曆</p>
+          <p class="calendar-sub">可先查看既有安排，再選擇借用時間</p>
+        </div>
         <div class="body">
           <iframe id="cal" title="Google Calendar" src="" loading="lazy"></iframe>
         </div>
@@ -281,12 +485,192 @@
     </div>
   </div>
 
-  <!-- Spinner 遮罩 -->
-  <div id="overlay" class="overlay" role="status" aria-live="polite" aria-label="處理中">
-    <div>
+  <div id="overlay" class="overlay" aria-hidden="true">
+    <div class="overlay-panel" role="status" aria-live="polite">
       <div class="spinner" aria-hidden="true"></div>
-      <div class="overlay-text">處理中…</div>
+      <div>處理中，請稍候...</div>
     </div>
   </div>
+
+  <script>
+    const CONFIG = {
+      GAS_EXEC: "https://script.google.com/macros/s/AKfycbzn6qkBpvRlr8TfGxS_typy0_Uee1Aji1pX09__1knD1-8gIyO5kyar2wn0VX9iyEYyag/exec",
+      CALENDAR_ID: "mrbvtan5n92eo5icii8l7cns8c@group.calendar.google.com",
+      CALENDAR_SRC: "https://calendar.google.com/calendar/embed?src=mrbvtan5n92eo5icii8l7cns8c%40group.calendar.google.com&ctz=Asia%2FTaipei",
+      FIXED_LOCATION: "北平二街",
+      TZ: "Asia/Taipei"
+    };
+
+    if (getVal("#website")) {
+      return displayMsg("送出失敗", false);
+    }
+
+    const $ = sel => document.querySelector(sel);
+    const getVal = sel => $(sel).value.trim();
+    const setVal = (sel, val) => { $(sel).value = val; };
+
+    const getTodayStr = () => {
+      const d = new Date();
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    };
+
+    const isEmailReady = () => $("#email").checkValidity() && !!getVal("#email");
+
+    const isTimeRangeValid = (start, end) => {
+      if (!start || !end) return true;
+      return start < end;
+    };
+
+    const updateUI = (isLoading) => {
+      $("#overlay").classList.toggle("show", isLoading);
+      $("#overlay").setAttribute("aria-hidden", String(!isLoading));
+      $("#apply").disabled = isLoading || !isEmailReady();
+      $("#reset").disabled = isLoading;
+    };
+
+    const displayMsg = (text, isOk = true) => {
+      const el = $("#msg-box");
+      el.textContent = text;
+      el.className = `msg ${isOk ? "ok" : "err"}`;
+    };
+
+    const refreshCalendar = () => {
+      const el = $("#cal");
+      const url = new URL(el.src);
+      url.searchParams.set("_cache", Date.now());
+      el.src = url.toString();
+    };
+
+    const requestJSONP = (url, params) => new Promise((resolve, reject) => {
+      const callbackName = `cb_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+      const script = document.createElement("script");
+      let done = false;
+
+      const cleanup = () => {
+        delete window[callbackName];
+        if (script.parentNode) script.parentNode.removeChild(script);
+      };
+
+      window[callbackName] = (data) => {
+        if (done) return;
+        done = true;
+        cleanup();
+        resolve(data);
+      };
+
+      script.onerror = () => {
+        if (done) return;
+        done = true;
+        cleanup();
+        reject(new Error("網路連線失敗"));
+      };
+
+      const query = new URLSearchParams({ ...params, callback: callbackName });
+      script.src = `${url}${url.includes("?") ? "&" : "?"}${query.toString()}`;
+      document.head.appendChild(script);
+    });
+
+    const validateBeforeSubmit = (payload) => {
+      if (!payload.title || !payload.date || !payload.startTime || !payload.endTime || !payload.applicantEmail) {
+        displayMsg("請填寫所有必填欄位", false);
+        return false;
+      }
+
+      if (!$("#email").checkValidity()) {
+        displayMsg("請輸入有效的 Email", false);
+        return false;
+      }
+
+      if (!isTimeRangeValid(payload.startTime, payload.endTime)) {
+        displayMsg("結束時間必須晚於開始時間", false);
+        return false;
+      }
+
+      return true;
+    };
+
+    const handleApply = async () => {
+      const payload = {
+        action: "create",
+        calendarId: CONFIG.CALENDAR_ID,
+        title: getVal("#title"),
+        date: getVal("#date"),
+        startTime: getVal("#start"),
+        endTime: getVal("#end"),
+        applicantEmail: getVal("#email"),
+        description: getVal("#desc"),
+        location: CONFIG.FIXED_LOCATION,
+        tz: CONFIG.TZ
+      };
+
+      if (!validateBeforeSubmit(payload)) return;
+
+      updateUI(true);
+      displayMsg("");
+
+      try {
+        const res = await requestJSONP(CONFIG.GAS_EXEC, payload);
+        console.log("GAS response:", res);
+
+        if (res && res.ok) {
+          displayMsg("申請已送出！請檢查您的 Email 通知。", true);
+          refreshCalendar();
+          setVal("#title", "");
+          setVal("#desc", "");
+        } else {
+          displayMsg((res && res.error) || "申請失敗", false);
+        }
+      } catch (err) {
+        console.error(err);
+        displayMsg("系統連線異常，請稍後再試", false);
+      } finally {
+        updateUI(false);
+      }
+    };
+
+    const handleReset = () => {
+      setVal("#title", "");
+      setVal("#desc", "");
+      setVal("#email", "");
+      setVal("#date", getTodayStr());
+      setVal("#start", "19:00");
+      setVal("#end", "22:00");
+      displayMsg("");
+      updateUI(false);
+    };
+
+    const bindRealtimeValidation = () => {
+      ["#email", "#title", "#date", "#start", "#end"].forEach(sel => {
+        $(sel).addEventListener("input", () => {
+          if ($("#msg-box").textContent && (sel === "#start" || sel === "#end")) {
+            const start = getVal("#start");
+            const end = getVal("#end");
+            if (start && end && isTimeRangeValid(start, end)) {
+              displayMsg("");
+            }
+          }
+          updateUI(false);
+        });
+      });
+    };
+
+    const init = () => {
+      setVal("#date", getTodayStr());
+      setVal("#start", "19:00");
+      setVal("#end", "22:00");
+      $("#location").textContent = CONFIG.FIXED_LOCATION;
+      $("#cal").src = CONFIG.CALENDAR_SRC;
+
+      bindRealtimeValidation();
+
+      $("#apply").addEventListener("click", handleApply);
+      $("#reset").addEventListener("click", handleReset);
+
+      updateUI(false);
+    };
+
+    document.addEventListener("DOMContentLoaded", init);
+  </script>
 </body>
+
 </html>
