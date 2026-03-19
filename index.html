@@ -412,14 +412,6 @@
         height: 56dvh;
         min-height: 360px;
       }
-
-      .hp {
-        position: absolute;
-        left: -9999px;
-        width: 1px;
-        height: 1px;
-        overflow: hidden;
-      }
     }
   </style>
 </head>
@@ -429,10 +421,6 @@
     <div class="header-area">
       <div class="title">微行星聲樂藝術空間借用</div>
       <div class="sub">請選擇時間並填寫資訊，送出後請靜候審核通知。</div>
-    </div>
-    <div class="hp" aria-hidden="true">
-      <label for="website">Website</label>
-      <input id="website" name="website" tabindex="-1" autocomplete="off" />
     </div>
     <div class="grid">
       <div class="card form-card">
@@ -500,10 +488,6 @@
       FIXED_LOCATION: "北平二街",
       TZ: "Asia/Taipei"
     };
-
-    if (getVal("#website")) {
-      return displayMsg("送出失敗", false);
-    }
 
     const $ = sel => document.querySelector(sel);
     const getVal = sel => $(sel).value.trim();
