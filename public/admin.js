@@ -158,17 +158,31 @@ function moveDialog(b, start, end, revert) {
   dialog.showModal();
 }
 
+/** 日曆上的一格：先寫誰借走，再寫時段 */
+function slot({ event, view }) {
+  const b = event.extendedProps.row;
+  if (!b) return true; // 拖拉新增時的預覽
+  const allDay = b.end_at - b.start_at >= 86400_000;
+  const note = [b.name && b.title, ['pending', 'reported'].includes(b.status) && LABELS[b.status]].filter(Boolean).join('・');
+  return { domNodes: [h('div', { class: 'slot', title: `${formatRange(b.start_at, b.end_at)} ${b.name || b.title}${note ? `（${note}）` : ''}` },
+    h('b', {}, b.name || b.title), view.type.startsWith('list') ? null : h('span', {}, allDay ? '整天' : `${timeOf(b.start_at)}–${timeOf(b.end_at)}`), note ? h('small', {}, note) : null)] };
+}
 function drawCalendar() {
   if (calendar) { calendar.updateSize(); return; }
   const s = info.settings;
   const small = matchMedia('(max-width: 700px)').matches;
   const onMove = (x) => moveDialog(x.event.extendedProps.row, x.event.start.getTime(), x.event.end.getTime(), x.revert);
   calendar = new FullCalendar.Calendar($('#cal'), {
-    locale: 'zh-tw', timeZone: 'local', initialView: small ? 'timeGridThreeDay' : 'timeGridWeek', firstDay: 1, height: 'auto', nowIndicator: true,
-    views: { timeGridThreeDay: { type: 'timeGrid', duration: { days: 3 }, buttonText: '3 天' } },
-    headerToolbar: { left: 'prev,next today', center: 'title', right: small ? 'timeGridThreeDay,dayGridMonth' : 'timeGridWeek,dayGridMonth,listMonth' },
+    locale: 'zh-tw', timeZone: 'local', initialView: small ? 'listTwoWeeks' : 'dayGridFourWeeks', firstDay: 1, height: 'auto', nowIndicator: true,
+    views: {
+      dayGridFourWeeks: { type: 'dayGrid', duration: { weeks: 4 }, dateIncrement: { weeks: 1 }, buttonText: '4 週', dayCellContent: (a) => (a.date.getDate() === 1 || a.isToday || +a.date === +a.view.activeStart ? `${a.date.getMonth() + 1}/${a.date.getDate()}` : String(a.date.getDate())) },
+      listTwoWeeks: { type: 'list', duration: { days: 14 }, buttonText: '清單' },
+      timeGridThreeDay: { type: 'timeGrid', duration: { days: 3 }, buttonText: '3 天' },
+    },
+    headerToolbar: { left: 'prev,next today', center: 'title', right: small ? 'listTwoWeeks,timeGridThreeDay' : 'dayGridFourWeeks,timeGridWeek,dayGridMonth,listMonth' },
+    listDayFormat: { month: 'numeric', day: 'numeric', weekday: 'short' }, listDaySideFormat: false,
     allDaySlot: false, slotMinTime: s.open, slotMaxTime: s.close, slotDuration: '00:30', snapDuration: '00:30', slotLabelFormat: { hour: '2-digit', minute: '2-digit', hour12: false },
-    eventTimeFormat: { hour: '2-digit', minute: '2-digit', hour12: false }, dayMaxEvents: 4,
+    eventTimeFormat: { hour: '2-digit', minute: '2-digit', hour12: false }, dayMaxEvents: false, eventDisplay: 'block', eventContent: slot,
     editable: true, selectable: true, selectMirror: true, longPressDelay: 350,
     dayHeaderClassNames: (a) => (info.holidays.some((x) => x.date === localDate(a.date)) || [0, 6].includes(a.date.getDay()) ? ['hol'] : []),
     events: async ({ start, end }, ok, bad) => {
@@ -180,15 +194,15 @@ function drawCalendar() {
         const clock = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:00`;
         const next = { slotMinTime: clock(lo), slotMaxTime: clock(Math.ceil(hi / 60) * 60) };
         for (const [k, v] of Object.entries(next)) if (calendar.getOption(k) !== v) calendar.setOption(k, v);
-        ok(rows.map((b) => ({ id: b.id, title: b.name ? `${b.title}（${b.name}）` : b.title, start: b.start_at, end: b.end_at, color: COLORS[b.status], textColor: b.status === 'reported' ? '#fff' : '#000', extendedProps: { row: b } })));
+        ok(rows.map((b) => ({ id: b.id, title: b.name || b.title, start: b.start_at, end: b.end_at, color: COLORS[b.status], textColor: b.status === 'reported' ? '#fff' : '#000', extendedProps: { row: b } })));
       } catch (e) { bad(e); fail(e); }
     },
     eventClick: (x) => { x.jsEvent.preventDefault(); openDetail(x.event.id).catch(fail); },
     eventDrop: onMove, eventResize: onMove,
-    select: (x) => { calendar.unselect(); if (x.view.type === 'dayGridMonth') openNew(at(localDate(x.start), 19 * 60), at(localDate(x.start), 22 * 60)); else openNew(x.start.getTime(), x.end.getTime()); },
+    select: (x) => { calendar.unselect(); if (x.view.type.startsWith('dayGrid')) openNew(at(localDate(x.start), 19 * 60), at(localDate(x.start), 22 * 60)); else openNew(x.start.getTime(), x.end.getTime()); },
   });
   calendar.render();
-  $('#legend').replaceChildren(...Object.entries(COLORS).map(([k, c]) => h('span', {}, h('i', { style: `background:${c}` }), LABELS[k])), h('span', {}, '拖拉空白處可新增，拖拉行程可改期'));
+  $('#legend').replaceChildren(...Object.entries(COLORS).map(([k, c]) => h('span', {}, h('i', { style: `background:${c}` }), LABELS[k])), h('span', {}, small ? '點行程可看明細或改時間' : '拖拉空白處可新增；拖拉行程可改期，點一下可看明細或改時間'));
 }
 const localDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
