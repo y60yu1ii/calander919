@@ -8,8 +8,8 @@
   // 每 5 分鐘：同步 Google 日曆、寄提醒信、釋出逾期未付款的時段
   "triggers": { "crons": ["*/5 * * * *"] },
   "d1_databases": [
-    // 執行 `npx wrangler d1 create calander919` 後，把 database_id 換成你的
-    { "binding": "DB", "database_name": "calander919", "database_id": "00000000-0000-0000-0000-000000000000" }
+    // 部署到別的 Cloudflare 帳號時，需重新建立資料庫並更換 database_id
+    { "binding": "DB", "database_name": "calander919", "database_id": "0d523efe-45d3-4a17-b42b-38bcc3af3974" }
   ],
   "ratelimits": [
     { "name": "LOGIN_LIMIT", "namespace_id": "9191", "simple": { "limit": 8, "period": 60 } },
