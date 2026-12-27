@@ -1,7 +1,7 @@
 import { $, api, busy, h, hours, STATUS, toast } from './lib.js';
 import { addDays, at, dateOf, formatRange, money, quote, timeOf, toMinutes } from './shared.js';
 
-const COLORS = { pending: '#a35a0a', reported: '#b5481c', paid: '#0f5c4d', active: '#5a6675' };
+const COLORS = { pending: '#ffc396', reported: '#1a1a1a', paid: '#b5d5f0', active: '#d3d8dd' };
 const LABELS = { ...STATUS, active: '不開放／Google 行程' };
 const ACTORS = { user: '借用者', admin: '管理者', google: 'Google', system: '系統' };
 const dialog = $('#dialog');
@@ -165,7 +165,7 @@ function drawCalendar() {
         const clock = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:00`;
         const next = { slotMinTime: clock(lo), slotMaxTime: clock(Math.ceil(hi / 60) * 60) };
         for (const [k, v] of Object.entries(next)) if (calendar.getOption(k) !== v) calendar.setOption(k, v);
-        ok(rows.map((b) => ({ id: b.id, title: b.name ? `${b.title}（${b.name}）` : b.title, start: b.start_at, end: b.end_at, color: COLORS[b.status], extendedProps: { row: b } })));
+        ok(rows.map((b) => ({ id: b.id, title: b.name ? `${b.title}（${b.name}）` : b.title, start: b.start_at, end: b.end_at, color: COLORS[b.status], textColor: b.status === 'reported' ? '#fff' : '#000', extendedProps: { row: b } })));
       } catch (e) { bad(e); fail(e); }
     },
     eventClick: (x) => { x.jsEvent.preventDefault(); openDetail(x.event.id).catch(fail); },

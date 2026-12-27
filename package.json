@@ -14,6 +14,8 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261223.1",
+    "@fontsource/ibm-plex-mono": "^6.0.1",
+    "@fontsource/ibm-plex-sans": "^6.0.1",
     "fullcalendar": "^6.1.22",
     "typescript": "^7.1.2",
     "wrangler": "^4.177.0"

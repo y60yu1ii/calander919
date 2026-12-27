@@ -9,17 +9,17 @@ export const trackUrl = (s: Settings, ...tokens: string[]) => `${s.site_url}/my#
 const stamp = (ms: number) => `${dateOf(ms).replaceAll('-', '/')} ${timeOf(ms)}`;
 
 function page(s: Settings, heading: string, intro: string, blocks: string[], button?: [string, string]) {
-  return `<div style="font-family:system-ui,'Noto Sans TC','Microsoft JhengHei',sans-serif;max-width:560px;margin:0 auto;padding:24px;color:#16211f;line-height:1.7">
-<p style="margin:0;color:#5b6a67;font-size:14px">${esc(s.venue)}</p>
-<h1 style="font-size:22px;margin:4px 0 12px">${esc(heading)}</h1>
+  return `<div style="font-family:system-ui,'Noto Sans TC','Microsoft JhengHei',sans-serif;max-width:560px;margin:0 auto;padding:28px;background:#f2f7fc;border-radius:16px;color:#000;line-height:1.7">
+<p style="margin:0;color:#545353;font-size:14px">${esc(s.venue)}</p>
+<h1 style="font-size:24px;font-weight:500;margin:4px 0 12px">${esc(heading)}</h1>
 <p style="margin:0 0 16px">${esc(intro)}</p>${blocks.join('')}
-${button ? `<p style="margin:24px 0"><a href="${esc(button[1])}" style="background:#0f5c4d;color:#fff;text-decoration:none;padding:12px 20px;border-radius:8px;font-weight:700">${esc(button[0])}</a></p>` : ''}
-${s.contact ? `<p style="color:#5b6a67;font-size:14px">聯絡我們：${esc(s.contact)}</p>` : ''}</div>`;
+${button ? `<p style="margin:24px 0"><a href="${esc(button[1])}" style="background:#ffc396;color:#040404;text-decoration:none;padding:12px 24px;border-radius:999px;font-weight:700">${esc(button[0])}</a></p>` : ''}
+${s.contact ? `<p style="color:#545353;font-size:14px">聯絡我們：${esc(s.contact)}</p>` : ''}</div>`;
 }
 
 const table = (rows: [string, string][]) =>
   `<table style="width:100%;border-collapse:collapse;margin:0 0 16px">${rows.map(([k, v]) =>
-    `<tr><td style="padding:8px 0;border-bottom:1px solid #dfe6e4;color:#5b6a67;width:92px;vertical-align:top">${esc(k)}</td><td style="padding:8px 0;border-bottom:1px solid #dfe6e4">${esc(v)}</td></tr>`).join('')}</table>`;
+    `<tr><td style="padding:8px 0;border-bottom:1px solid #d3d8dd;color:#545353;width:92px;vertical-align:top">${esc(k)}</td><td style="padding:8px 0;border-bottom:1px solid #d3d8dd">${esc(v)}</td></tr>`).join('')}</table>`;
 
 const details = (s: Settings, b: Booking) => table([
   ['編號', b.code], ['活動', b.title], ['時段', formatRange(b.start_at, b.end_at)], ['地點', `${s.venue}（${s.address}）`], ['金額', money(b.amount)],
