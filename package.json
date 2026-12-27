@@ -1,0 +1,21 @@
+{
+  "name": "calander919",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler d1 migrations apply calander919 --local && wrangler dev --test-scheduled",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.mjs",
+    "db:migrate": "wrangler d1 migrations apply calander919 --remote",
+    "deploy": "npm run typecheck && npm run db:migrate && wrangler deploy"
+  },
+  "dependencies": {
+    "hono": "^4.13.28"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261223.1",
+    "fullcalendar": "^6.1.22",
+    "typescript": "^7.1.2",
+    "wrangler": "^4.177.0"
+  }
+}

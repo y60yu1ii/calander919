@@ -1,0 +1,22 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "calander919",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "observability": { "enabled": true },
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
+  // 每 5 分鐘：同步 Google 日曆、寄提醒信、釋出逾期未付款的時段
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "d1_databases": [
+    // 執行 `npx wrangler d1 create calander919` 後，把 database_id 換成你的
+    { "binding": "DB", "database_name": "calander919", "database_id": "00000000-0000-0000-0000-000000000000" }
+  ],
+  "ratelimits": [
+    { "name": "LOGIN_LIMIT", "namespace_id": "9191", "simple": { "limit": 8, "period": 60 } },
+    { "name": "PUBLIC_LIMIT", "namespace_id": "9192", "simple": { "limit": 10, "period": 60 } }
+  ]
+  // Secrets（用 `npx wrangler secret put <名稱>` 設定）：
+  //   ADMIN_PASSWORD  後台密碼
+  //   GAS_URL         Apps Script 網頁應用程式網址
+  //   GAS_SECRET      與 Apps Script 共用的密鑰
+}

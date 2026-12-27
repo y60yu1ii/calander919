@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>空間借用｜微行星聲樂藝術空間</title>
+  <link rel="icon" href="/icon.svg">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/book.js"></script>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/"><img src="/icon.svg" alt=""><span><strong id="venue">微行星聲樂藝術空間</strong><span class="small muted" id="address"></span></span></a>
+    <a class="button" href="/my">我的借用</a>
+  </header>
+  <main class="stack">
+    <div class="stack tight">
+      <h1>選好時間，直接登記</h1>
+      <p class="muted" id="rates"></p>
+    </div>
+    <div class="book">
+      <section class="card stack" aria-label="選擇時段">
+        <div class="row between">
+          <h2 id="month-title"></h2>
+          <div class="row"><button type="button" id="prev" aria-label="上個月">‹</button><button type="button" id="next" aria-label="下個月">›</button></div>
+        </div>
+        <div class="month" id="month"></div>
+        <p class="small muted">日期下方的橫條是當天已借出的時段，橘色日期為假日。</p>
+        <div class="stack" id="times"></div>
+      </section>
+      <form class="card stack" id="form">
+        <h2>借用資料</h2>
+        <div class="fields">
+          <label class="wide">活動名稱<input name="title" maxlength="80" required placeholder="例如：聲樂課、排練"></label>
+          <label>姓名<input name="name" maxlength="40" required autocomplete="name"></label>
+          <label>電話<input name="phone" type="tel" maxlength="30" required autocomplete="tel"></label>
+          <label class="wide">Email<input name="email" type="email" maxlength="200" required autocomplete="email"><span class="small muted">登記結果、付款資訊與使用提醒都寄到這裡</span></label>
+          <label class="wide">備註（選填）<textarea name="note" maxlength="500" placeholder="收據抬頭、統編、預計人數等"></textarea></label>
+        </div>
+        <div id="summary" class="stack tight" aria-live="polite"></div>
+        <button class="primary" id="submit" disabled>請先選擇時段</button>
+        <p class="bad" id="error" role="alert" hidden></p>
+      </form>
+    </div>
+  </main>
+</body>
+</html>

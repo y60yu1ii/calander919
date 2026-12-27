@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>我的借用｜微行星聲樂藝術空間</title>
+  <link rel="icon" href="/icon.svg">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/my.js"></script>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/"><img src="/icon.svg" alt=""><span><strong id="venue">微行星聲樂藝術空間</strong><span class="small muted" id="address"></span></span></a>
+    <a class="button" href="/">登記新時段</a>
+  </header>
+  <main class="narrow stack">
+    <h1>我的借用</h1>
+    <div class="stack" id="list" aria-live="polite"><p class="muted">載入中…</p></div>
+    <form class="card stack" id="lookup">
+      <div><h2>找不到借用紀錄？</h2><p class="small muted">輸入登記時的 Email，我們會把查詢連結寄給您。</p></div>
+      <label>Email<input name="email" type="email" required autocomplete="email"></label>
+      <button>寄送查詢連結</button>
+    </form>
+  </main>
+</body>
+</html>
