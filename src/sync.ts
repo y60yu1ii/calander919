@@ -4,6 +4,7 @@ import { type Booking, dueAt, type Env, getSettings, isLive, LIVE, log, newCode,
 import { notify, notifyAdmin } from './mail';
 
 const DAY = 86400_000;
+export const calendarIds = (x: string) => x.split(/[\s,]+/).filter(Boolean);
 
 /** 把尚未寫出的變更推到 Google。事件 id 由我們產生，重試不會產生重複事件。 */
 export async function push(env: Env, onlyId?: string) {
@@ -30,7 +31,7 @@ export async function pull(env: Env, timeout?: number) {
   const s = await getSettings(env);
   const now = Date.now();
   const from = now - DAY, to = now + (s.max_days + 60) * DAY;
-  const events = await callGoogle<GEvent[]>(env, 'list', { from, to }, timeout);
+  const events = await callGoogle<GEvent[]>(env, 'list', { from, to, calendars: calendarIds(s.extra_calendars) }, timeout);
   const byId = new Map(events.map((e) => [e.id, e]));
 
   const { results: mine } = await env.DB.prepare(

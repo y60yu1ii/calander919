@@ -19,29 +19,45 @@
       <button class="primary">登入</button>
     </form>
   </main>
-  <div id="app" hidden>
-    <header class="top">
-      <a class="brand" href="/admin"><img src="/icon.svg" alt=""><strong>借用管理</strong></a>
-      <nav class="tabs" role="tablist">
-        <button role="tab" data-tab="calendar">日曆</button>
-        <button role="tab" data-tab="payments">付款<span class="count" id="count" hidden></span></button>
-        <button role="tab" data-tab="settings">設定</button>
+  <div id="app" class="shell" hidden>
+    <aside class="side">
+      <a class="brand" href="/admin"><img src="/icon.svg" alt="" width="36" height="36"><strong>借用管理</strong></a>
+      <nav aria-label="主選單">
+        <button data-tab="home">總覽</button>
+        <button data-tab="calendar">日曆</button>
+        <button data-tab="bookings">借用列表</button>
+        <button data-tab="payments">付款<span class="count" data-count="payments" hidden></span></button>
+        <button data-tab="inbox">訊息<span class="count" data-count="inbox" hidden></span></button>
+        <p>系統</p>
+        <button data-tab="templates">寄信範本</button>
+        <button data-tab="links">串接</button>
+        <button data-tab="settings">設定</button>
       </nav>
-      <button id="logout">登出</button>
-    </header>
-    <main class="stack">
-      <div id="alerts" class="stack"></div>
-      <section id="calendar" class="stack" hidden>
-        <div class="row between">
-          <form id="search" class="row"><input name="q" type="search" placeholder="搜尋姓名、編號、末五碼" aria-label="搜尋" style="width:230px"><button>搜尋</button></form>
-          <div class="row"><button id="sync">同步 Google 日曆</button><button class="primary" id="add">新增</button></div>
-        </div>
-        <div class="card"><div id="cal"></div></div>
-        <p class="small muted legend row" id="legend"></p>
-      </section>
-      <section id="payments" class="stack" hidden></section>
-      <section id="settings" class="stack" hidden></section>
-    </main>
+      <div class="side-foot"><a href="/" target="_blank">開啟借用網站</a><button id="logout">登出</button></div>
+    </aside>
+    <div id="shade"></div>
+    <div class="body">
+      <header class="bar">
+        <button id="menu" aria-label="開啟選單">☰</button>
+        <h1 id="page-title"></h1>
+        <form id="search" role="search"><input name="q" type="search" placeholder="搜尋姓名、編號、末五碼" aria-label="搜尋"><button>搜尋</button></form>
+        <button class="primary" id="add">＋ 新增</button>
+      </header>
+      <main>
+        <div id="alerts"></div>
+        <section id="home" hidden></section>
+        <section id="calendar" hidden>
+          <div class="panel"><div class="panel-body"><div id="cal"></div></div></div>
+          <div class="row between"><p class="small muted legend row" id="legend"></p><button id="sync">立即同步 Google 日曆</button></div>
+        </section>
+        <section id="bookings" hidden><div id="bookings-list"></div></section>
+        <section id="payments" hidden></section>
+        <section id="inbox" hidden></section>
+        <section id="templates" hidden></section>
+        <section id="links" hidden></section>
+        <section id="settings" hidden></section>
+      </main>
+    </div>
   </div>
   <dialog id="dialog"></dialog>
 </body>

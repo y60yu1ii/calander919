@@ -10,7 +10,7 @@ function doPost(e) {
     const secret = props.getProperty('SECRET');
     const req = JSON.parse(e.postData.contents);
     if (!secret || req.secret !== secret) return reply({ ok: false, error: 'Apps Script 密鑰不符' });
-    const action = { list, upsert, remove, mail }[req.action];
+    const action = { list, upsert, remove, mail, version }[req.action];
     if (!action) return reply({ ok: false, error: '未知的操作' });
     return reply({ ok: true, data: action(req, props.getProperty('CALENDAR_ID')) });
   } catch (err) {
@@ -27,7 +27,26 @@ function ms(t) {
   return Date.parse(t.dateTime || t.date + 'T00:00:00+08:00');
 }
 
+/** 其他日曆的行程 id 記成「日曆ID/行程ID」，改動時才知道要寫回哪一個日曆 */
+function locate(id, calendarId) {
+  const i = id.indexOf('/');
+  return i < 0 ? { calendar: calendarId, id: id } : { calendar: id.slice(0, i), id: id.slice(i + 1) };
+}
+
 function list(req, calendarId) {
+  const out = listOne(req, calendarId, '');
+  (req.calendars || []).forEach(function (id) {
+    if (id === calendarId) return;
+    try {
+      listOne(req, id, id + '/').forEach(function (v) { out.push(v); });
+    } catch (err) {
+      throw new Error('讀不到日曆 ' + id + '：' + err.message);
+    }
+  });
+  return out;
+}
+
+function listOne(req, calendarId, prefix) {
   const out = [];
   let pageToken;
   do {
@@ -39,7 +58,7 @@ function list(req, calendarId) {
       const hasTime = v.start && v.end;
       if (!hasTime && v.status !== 'cancelled') return;
       out.push({
-        id: v.id, status: v.status, title: v.summary || '', updated: v.updated || '',
+        id: prefix + v.id, status: v.status, title: v.summary || '', updated: v.updated || '',
         start: hasTime ? ms(v.start) : 0, end: hasTime ? ms(v.end) : 0, free: v.transparency === 'transparent',
       });
     });
@@ -48,23 +67,25 @@ function list(req, calendarId) {
   return out;
 }
 
-function upsert(req, calendarId) {
+function upsert(req, mainCalendar) {
+  const at = locate(req.id, mainCalendar), calendarId = at.calendar;
   const time = function (t) { return { dateTime: new Date(t).toISOString(), timeZone: 'Asia/Taipei', date: null }; };
   const event = { summary: req.title, start: time(req.start), end: time(req.end), status: 'confirmed' };
   try {
-    return { updated: Calendar.Events.patch(event, calendarId, req.id).updated };
+    return { updated: Calendar.Events.patch(event, calendarId, at.id).updated };
   } catch (err) {
     if (!/not found|404/i.test(String(err))) throw err;
   }
   delete event.start.date;
   delete event.end.date;
-  event.id = req.id;
+  event.id = at.id;
   return { updated: Calendar.Events.insert(event, calendarId).updated };
 }
 
-function remove(req, calendarId) {
+function remove(req, mainCalendar) {
+  const at = locate(req.id, mainCalendar);
   try {
-    Calendar.Events.remove(calendarId, req.id);
+    Calendar.Events.remove(at.calendar, at.id);
   } catch (err) {
     if (!/not found|404|deleted|410/i.test(String(err))) throw err;
   }
@@ -72,8 +93,12 @@ function remove(req, calendarId) {
 }
 
 function mail(req) {
-  MailApp.sendEmail({ to: req.to, subject: req.subject, htmlBody: req.html, body: '請使用支援 HTML 的郵件軟體開啟。', name: req.name || '場地借用' });
-  return {};
+  MailApp.sendEmail({ to: req.to, subject: req.subject, htmlBody: req.html, body: '請使用支援 HTML 的郵件軟體開啟。', name: req.name || '場地借用', replyTo: req.replyTo || undefined });
+  return { replyTo: true };
+}
+
+function version() {
+  return { version: 2 };
 }
 
 /** 首次設定時在編輯器手動執行一次，用來授權並確認日曆讀得到 */

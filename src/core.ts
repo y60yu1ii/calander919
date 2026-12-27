@@ -1,4 +1,5 @@
 import { quote as price } from '../public/shared.js';
+import { type Template, TEMPLATES } from './templates';
 
 export interface Env {
   DB: D1Database;
@@ -8,6 +9,8 @@ export interface Env {
   ADMIN_PASSWORD?: string;
   GAS_URL?: string;
   GAS_SECRET?: string;
+  /** 測試用；預設為官方 API */
+  TELEGRAM_API?: string;
 }
 
 export type Status = 'pending' | 'reported' | 'paid' | 'active' | 'cancelled' | 'expired';
@@ -33,6 +36,8 @@ export const DEFAULTS = {
   address: '北平二街',
   admin_email: '',
   contact: '',
+  reply_to: '',
+  extra_calendars: '',
   rate_weekday: 1000,
   rate_holiday: 1200,
   open: '08:00',
@@ -45,12 +50,16 @@ export const DEFAULTS = {
   bank_holder: '',
   rules: '使用前請先向一樓管理員領取鑰匙，並登記進出時間\n使用完畢後，離開前請將門鎖好\n鎖門後將鑰匙歸還一樓管理員，並登記離開時間',
 };
-export type Settings = typeof DEFAULTS;
+export type Settings = typeof DEFAULTS & { templates: Record<string, Template> };
 
 export async function getSettings(env: Env): Promise<Settings> {
-  const { results } = await env.DB.prepare('SELECT key, value FROM settings').all<{ key: string; value: string }>();
-  const saved = Object.fromEntries(results.filter((r) => r.key in DEFAULTS).map((r) => [r.key, JSON.parse(r.value)]));
-  return { ...DEFAULTS, ...saved };
+  const [settings, custom] = await env.DB.batch<Record<string, string>>([
+    env.DB.prepare('SELECT key, value FROM settings'), env.DB.prepare('SELECT kind, subject, body FROM templates'),
+  ]);
+  const saved = Object.fromEntries(settings.results.filter((r) => r.key in DEFAULTS).map((r) => [r.key, JSON.parse(r.value)]));
+  const templates: Record<string, Template> = { ...TEMPLATES };
+  for (const { kind, subject, body } of custom.results) if (kind in TEMPLATES) templates[kind] = { subject, body };
+  return { ...DEFAULTS, ...saved, templates };
 }
 
 export async function quoteFor(env: Env, s: Settings, start: number, end: number) {

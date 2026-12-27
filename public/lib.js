@@ -14,13 +14,13 @@ export function h(tag, props = {}, ...children) {
   return el;
 }
 
-export async function api(path, { method, body } = {}) {
+export async function api(path, { method, body, form } = {}) {
   let res;
   try {
     res = await fetch(`/api${path}`, {
-      method: method ?? (body ? 'POST' : 'GET'),
+      method: method ?? (body || form ? 'POST' : 'GET'),
       headers: body ? { 'content-type': 'application/json' } : {},
-      body: body && JSON.stringify(body),
+      body: form ?? (body && JSON.stringify(body)),
     });
   } catch { throw new Error('網路連線失敗，請檢查網路後再試'); }
   const data = await res.json().catch(() => ({}));

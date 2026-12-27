@@ -18,18 +18,37 @@ function progress(b) {
   return h('ol', { class: 'steps' }, steps.map(([t, done]) => h('li', { class: done ? 'done' : '' }, t)));
 }
 
+/** 手機照片動輒數 MB，先縮到長邊 1600px 再上傳 */
+async function shrink(file) {
+  if (!file?.size || file.type === 'application/pdf') return file;
+  try {
+    const img = await createImageBitmap(file);
+    const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+    const c = h('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+    return new File([await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.85))], 'photo.jpg', { type: 'image/jpeg' });
+  } catch { throw new Error('讀不到這張照片，請改用截圖或 JPG'); }
+}
+const send = (b, form, done, report) => busy($('button', form), async () => {
+  try {
+    const data = new FormData(form);
+    data.set('token', b.token); if (report) data.set('report', '1');
+    if (report && !data.get('last5') && !data.get('photo')?.size) throw new Error('請填寫末五碼，或上傳水單照片');
+    const photo = await shrink(data.get('photo'));
+    if (photo?.size) data.set('photo', photo); else data.delete('photo');
+    await api('/my/message', { form: data }); toast(done); await load();
+  } catch (e) { toast(e.message, true); }
+});
+
 function payBox(b) {
   if (b.status !== 'pending' && b.status !== 'reported') return null;
-  const form = h('form', { class: 'row', onsubmit: (ev) => {
-    ev.preventDefault();
-    const last5 = new FormData(ev.target).get('last5');
-    busy($('button', ev.target), async () => {
-      try { await api('/my/report', { body: { token: b.token, last5 } }); toast('已送出，確認入帳後會寄信通知您'); await load(); } catch (e) { toast(e.message, true); }
-    });
-  } },
-  h('input', { name: 'last5', inputmode: 'numeric', pattern: '[0-9]{5}', maxlength: '5', required: true, placeholder: '轉出帳號末五碼', 'aria-label': '轉出帳號末五碼', title: '五位數字', style: 'width:180px', value: b.last5 }),
-  h('button', { class: b.status === 'pending' ? 'primary' : '' }, b.status === 'pending' ? '我已轉帳' : '更正末五碼'));
-  if (b.status === 'reported') return h('div', { class: 'note good stack' }, h('p', {}, `已於 ${stamp(b.reported_at)} 回報付款，管理者核對後會寄信通知。`), form);
+  const pending = b.status === 'pending';
+  const form = h('form', { class: 'stack', onsubmit: (ev) => { ev.preventDefault(); send(b, ev.target, '已送出，確認入帳後會寄信通知您', true); } },
+    h('div', { class: 'fields' },
+      h('label', {}, '轉出帳號末五碼', h('input', { name: 'last5', inputmode: 'numeric', pattern: '[0-9]{5}', maxlength: '5', title: '五位數字', value: b.last5 })),
+      h('label', {}, '或上傳水單／轉帳截圖', h('input', { name: 'photo', type: 'file', accept: 'image/*,application/pdf' }))),
+    h('div', {}, h('button', { class: pending ? 'primary' : '' }, pending ? '我已轉帳，送出' : '更正或補件')));
+  if (!pending) return h('div', { class: 'note good stack' }, h('p', {}, `已於 ${stamp(b.reported_at)} 回報付款，管理者核對後會寄信通知。`), h('details', {}, h('summary', {}, '更正末五碼或補上水單'), form));
   return h('div', { class: 'note stack' },
     b.bank.account ? h('dl', {},
       h('dt', {}, '銀行'), h('dd', {}, b.bank.name), h('dt', {}, '帳號'), h('dd', { class: 'row' }, h('b', {}, b.bank.account),
@@ -37,6 +56,14 @@ function payBox(b) {
       h('dt', {}, '戶名'), h('dd', {}, b.bank.holder), h('dt', {}, '應付'), h('dd', {}, h('b', {}, money(b.amount))),
     ) : h('p', {}, `應付 ${money(b.amount)}，匯款帳號將由管理者另行通知。`),
     b.due ? h('p', {}, `請在 ${stamp(b.due)} 前轉帳並回報，逾期時段會自動釋出。`) : null, form);
+}
+
+function thread(b) {
+  return h('details', { open: b.messages.length > 0 }, h('summary', {}, b.messages.length ? `與管理者的訊息（${b.messages.length}）` : '有問題想問？留言給管理者'),
+    h('div', { class: 'stack', style: 'margin-top:12px' },
+      b.messages.length ? h('div', { class: 'thread' }, [...b.messages].reverse().map((m) => h('div', { class: `bubble${m.out ? '' : ' mine'}` }, h('div', {}, m.body), h('small', {}, `${m.out ? '管理者' : '您'}　${stamp(m.at)}`)))) : null,
+      h('form', { class: 'row', onsubmit: (ev) => { ev.preventDefault(); send(b, ev.target, '已送出'); } },
+        h('textarea', { name: 'text', maxLength: 1000, required: true, rows: 2, 'aria-label': '留言', placeholder: '輸入留言' }), h('button', {}, '送出'))));
 }
 
 function card(b) {
@@ -53,7 +80,8 @@ function card(b) {
       b.status === 'pending' ? h('button', { class: 'danger', onclick: (ev) => {
         if (!confirm(`確定取消 ${formatRange(b.start, b.end)}？`)) return;
         busy(ev.target, async () => { try { await api('/my/cancel', { body: { token: b.token } }); toast('已取消'); await load(); } catch (e) { toast(e.message, true); } });
-      } }, '取消借用') : h('span', { class: 'small muted' }, `需要改期或取消，請聯絡管理者${config.contact ? `：${config.contact}` : ''}`)) : null);
+      } }, '取消借用') : h('span', { class: 'small muted' }, `需要改期或取消，請聯絡管理者${config.contact ? `：${config.contact}` : ''}`)) : null,
+    thread(b));
 }
 
 async function load() {
@@ -86,5 +114,5 @@ function takeHash() {
 const start = async () => { try { takeHash(); config ??= await api('/config'); $('#venue').textContent = config.venue; $('#address').textContent = config.address; await load(); } catch (e) { list.replaceChildren(h('p', { class: 'bad' }, e.message)); } };
 addEventListener('hashchange', () => { if (location.hash) start(); });
 // 從銀行 App 切回來時更新狀態；正在輸入時不打斷
-document.addEventListener('visibilitychange', () => { if (!document.hidden && config && !list.contains(document.activeElement)) load().catch(() => {}); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && config && !list.contains(document.activeElement) && ![...list.querySelectorAll('textarea, input[type=file]')].some((x) => x.value)) load().catch(() => {}); });
 start();

@@ -5,8 +5,11 @@ import { bridgeReady, callGoogle } from './bridge';
 import {
   type Booking, DEFAULTS, dueAt, type Env, Fail, findBooking, getSettings, isLive, LIVE, log, newCode, quoteFor, randomHex, type Settings, sha256,
 } from './core';
-import { flushMails, notify, notifyAdmin, queue, render, renderLookup } from './mail';
-import { pullIfStale, push, sync } from './sync';
+import { confirmPaid, deliver, handleEmail, receive, reply, sniff, type Upload } from './inbox';
+import { notify, notifyAdmin, queue, render } from './mail';
+import { calendarIds, pullIfStale, push, sync } from './sync';
+import { connectTelegram, getTelegram, saveTelegram, tg } from './telegram';
+import { BLOCKS, INLINE, TEMPLATES, unknownFields } from './templates';
 
 type C = Context<{ Bindings: Env }>;
 const app = new Hono<{ Bindings: Env }>().basePath('/api');
@@ -67,7 +70,7 @@ async function settingsWithUrl(c: C): Promise<Settings> {
 /** 回應後再同步 Google 與寄信，使用者不必等；失敗由排程重試 */
 const later = (c: C, id?: string) => c.executionCtx.waitUntil(Promise.all([
   id ? push(c.env, id).catch((e) => console.error('push', e)) : null,
-  flushMails(c.env).catch((e) => console.error('mail', e)),
+  deliver(c.env),
 ]));
 
 const OVERLAP = `EXISTS (SELECT 1 FROM bookings o WHERE o.id != ? AND o.${LIVE} AND o.start_at < ? AND o.end_at > ?)`;
@@ -131,7 +134,8 @@ app.post('/bookings', async (c) => {
   return c.json({ token: b.token }, 201);
 });
 
-const forUser = (b: Booking, s: Settings) => ({
+const forUser = (b: Booking & { thread?: string }, s: Settings) => ({
+  messages: JSON.parse(b.thread ?? '[]') as unknown[],
   token: b.token, code: b.code, status: b.status, title: b.title, name: b.name, start: b.start_at, end: b.end_at, amount: b.amount,
   due: b.due_at, last5: b.last5, reported_at: b.reported_at, paid_at: b.paid_at, refunded_at: b.refunded_at, created_at: b.created_at,
   bank: b.status === 'pending' || b.status === 'reported' ? { name: s.bank_name, account: s.bank_account, holder: s.bank_holder } : null,
@@ -141,23 +145,36 @@ app.post('/my', async (c) => {
   const { tokens } = await body(c);
   if (!Array.isArray(tokens) || tokens.length > 100) throw new Fail(400, '格式錯誤');
   const s = await getSettings(c.env);
-  const { results } = await c.env.DB.prepare(`SELECT * FROM bookings WHERE kind = 'booking' AND token IN (SELECT value FROM json_each(?)) ORDER BY start_at`)
+  const { results } = await c.env.DB.prepare(`SELECT *, (SELECT json_group_array(json_object('out', direction = 'out', 'body', body, 'at', created_at)) FROM (SELECT * FROM messages WHERE booking_id = bookings.id ORDER BY created_at DESC LIMIT 50)) AS thread
+    FROM bookings WHERE kind = 'booking' AND token IN (SELECT value FROM json_each(?)) ORDER BY start_at`)
     .bind(JSON.stringify(tokens.map(String))).all<Booking>();
   return c.json(results.map((b) => forUser(b, s)));
 });
 
-app.post('/my/report', async (c) => {
-  const d = await body(c);
-  const last5 = text(d.last5, '帳號末五碼', 5, true);
-  if (!/^\d{5}$/.test(last5)) throw new Fail(400, '請輸入轉出帳號的末五碼數字');
+/** 借用者回報付款或留言。以表單送出，可附一張照片。 */
+app.post('/my/message', async (c) => {
+  await throttle(c, c.env.PUBLIC_LIMIT, 'message');
+  if (Number(c.req.header('content-length') ?? 0) > 2_500_000) throw new Fail(400, '照片太大，請改用較小的圖片');
+  const d = await c.req.formData().catch(() => { throw new Fail(400, '格式錯誤'); });
+  const b = await findBooking(c.env, 'token', text(d.get('token'), '憑證', 64, true));
+  if (b.kind !== 'booking') throw new Fail(404, '找不到這筆借用');
+  const last5 = text(d.get('last5'), '末五碼', 5), note = text(d.get('text'), '留言', 1000), report = d.get('report') === '1';
+  if (last5 && !/^\d{5}$/.test(last5)) throw new Fail(400, '請輸入轉出帳號的末五碼數字');
+  const files: Upload[] = [];
+  const photo = d.get('photo') as unknown;
+  if (photo instanceof File && photo.size) {
+    const data = await photo.arrayBuffer(), type = sniff(data);
+    if (!type) throw new Fail(400, '只接受照片或 PDF');
+    if (data.byteLength > 1_800_000) throw new Fail(400, '檔案太大，請改用較小的圖片');
+    files.push({ name: `水單-${b.code}.${type.split('/')[1]}`, type, data });
+  }
+  if (report && b.status !== 'pending' && b.status !== 'reported') throw new Fail(409, '這筆借用目前無法回報付款，請重新整理');
+  if (report && !last5 && !files.length) throw new Fail(400, '請填寫末五碼，或上傳水單照片');
+  if (!report && !note && !files.length) throw new Fail(400, '請輸入內容');
   const s = await settingsWithUrl(c);
-  const b = await c.env.DB.prepare(
-    `UPDATE bookings SET status = 'reported', last5 = ?, reported_at = ?, rev = rev + 1 WHERE token = ? AND kind = 'booking' AND status IN ('pending','reported') RETURNING *`,
-  ).bind(last5, Date.now(), text(d.token, '憑證', 64, true)).first<Booking>();
-  if (!b) throw new Fail(409, '這筆借用目前無法回報付款，請重新整理');
-  await c.env.DB.batch([log(c.env, b.id, 'user', `回報付款，末五碼 ${last5}`), ...notify(c.env, s, 'reported', b), ...notifyAdmin(c.env, s, b, '付款待確認')]);
+  const next = (await receive(c.env, s, b, { channel: 'web', sender: b.email, body: [last5 && `回報付款，末五碼 ${last5}`, note].filter(Boolean).join('\n'), files, last5, report }))!;
   later(c);
-  return c.json(forUser(b, s));
+  return c.json({ status: next.status });
 });
 
 app.post('/my/cancel', async (c) => {
@@ -179,7 +196,7 @@ app.post('/my/lookup', async (c) => {
   const { results } = await c.env.DB.prepare(`SELECT * FROM bookings WHERE email = ? AND kind = 'booking' AND end_at > ? ORDER BY start_at DESC LIMIT 50`)
     .bind(to, Date.now() - 180 * 86400_000).all<Booking>();
   // 同一信箱 5 分鐘內只寄一封；不論有沒有紀錄都回同樣訊息，避免洩漏誰借過
-  if (results.length) await queue(c.env, `lookup:${to}:${Math.floor(Date.now() / 300_000)}`, to, renderLookup(s, results)).run();
+  if (results.length) await queue(c.env, `lookup:${to}:${Math.floor(Date.now() / 300_000)}`, to, render('lookup', s, results[0], { list: results })).run();
   later(c);
   return c.json({ ok: true });
 });
@@ -224,7 +241,7 @@ app.get('/admin/payments', async (c) => {
   const month = c.req.query('month') ?? dateOf(Date.now()).slice(0, 7);
   if (!isDate(`${month}-01`)) throw new Fail(400, '月份不正確');
   const from = at(`${month}-01`, 0), to = at(`${addDays(`${month}-01`, 32).slice(0, 7)}-01`, 0);
-  const q = (where: string, ...args: number[]) => c.env.DB.prepare(`SELECT * FROM bookings WHERE kind = 'booking' AND amount > 0 AND ${where}`).bind(...args);
+  const q = (where: string, ...args: number[]) => c.env.DB.prepare(`SELECT *, (SELECT json_group_array(json_object('id', id, 'type', type)) FROM files WHERE booking_id = bookings.id) AS files FROM bookings WHERE kind = 'booking' AND amount > 0 AND ${where}`).bind(...args);
   const [reported, pending, refund, paid] = await c.env.DB.batch<Booking>([
     q(`status = 'reported' ORDER BY reported_at`),
     q(`status = 'pending' ORDER BY due_at IS NULL, due_at`),
@@ -245,7 +262,38 @@ app.get('/admin/search', async (c) => {
 app.get('/admin/bookings/:id', async (c) => {
   const b = await findBooking(c.env, 'id', c.req.param('id'));
   const { results } = await c.env.DB.prepare('SELECT at, actor, text FROM history WHERE booking_id = ? ORDER BY id DESC LIMIT 50').bind(b.id).all();
-  return c.json({ ...b, history: results });
+  const [messages, files] = await c.env.DB.batch([
+    c.env.DB.prepare('SELECT id, direction, channel, body, created_at FROM messages WHERE booking_id = ? ORDER BY created_at LIMIT 200').bind(b.id),
+    c.env.DB.prepare('SELECT id, message_id, name, type FROM files WHERE booking_id = ? ORDER BY created_at').bind(b.id),
+    c.env.DB.prepare('UPDATE messages SET read_at = ? WHERE booking_id = ? AND read_at IS NULL').bind(Date.now(), b.id),
+  ]);
+  return c.json({ ...b, history: results, messages: messages.results, files: files.results });
+});
+
+app.get('/admin/inbox', async (c) => {
+  const [list, unread] = await c.env.DB.batch<Record<string, unknown>>([
+    c.env.DB.prepare(`SELECT m.id, m.booking_id, m.direction, m.channel, m.sender, m.body, m.created_at, m.read_at, b.name, b.title, b.start_at, b.end_at,
+      (SELECT json_group_array(json_object('id', f.id, 'type', f.type)) FROM files f WHERE f.message_id = m.id) AS files
+      FROM messages m LEFT JOIN bookings b ON b.id = m.booking_id ORDER BY m.created_at DESC LIMIT 60`),
+    c.env.DB.prepare('SELECT count(*) AS n FROM messages WHERE read_at IS NULL'),
+  ]);
+  return c.json({ list: list.results, unread: unread.results[0].n });
+});
+app.post('/admin/inbox/read', async (c) => {
+  await c.env.DB.prepare('UPDATE messages SET read_at = ? WHERE read_at IS NULL').bind(Date.now()).run();
+  return c.json({ ok: true });
+});
+app.get('/admin/files/:id', async (c) => {
+  const f = await c.env.DB.prepare('SELECT type, data FROM files WHERE id = ?').bind(c.req.param('id')).first<{ type: string; data: ArrayBuffer }>();
+  if (!f) throw new Fail(404, '找不到檔案');
+  return new Response(new Uint8Array(f.data), { headers: { 'content-type': f.type, 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox" } });
+});
+app.post('/admin/bookings/:id/message', async (c) => {
+  const b = await findBooking(c.env, 'id', c.req.param('id'));
+  const s = await settingsWithUrl(c);
+  await reply(c.env, s, b, text((await body(c)).text, '回覆內容', 2000, true), 'admin');
+  later(c);
+  return c.json({ ok: true });
 });
 
 app.post('/admin/bookings', async (c) => {
@@ -318,12 +366,11 @@ app.post('/admin/bookings/:id/:action', async (c) => {
   switch (c.req.param('action')) {
     case 'confirm':
       need(b.status === 'pending' || b.status === 'reported');
-      next = await change(`status = 'paid', paid_at = ?`, [now], `確認入帳 ${money(b.amount)}`);
-      await sendAll(c.env, notify(c.env, s, 'paid', next));
+      next = await confirmPaid(c.env, s, b.id, b.rev, 'admin');
       break;
     case 'unconfirm':
       need(b.status === 'paid' && b.amount > 0);
-      next = await change(`status = ?, paid_at = NULL, due_at = ?`, [b.last5 ? 'reported' : 'pending', dueAt(s, b.start_at)], '撤回入帳確認');
+      next = await change(`status = ?, paid_at = NULL, due_at = ?`, [b.reported_at ? 'reported' : 'pending', dueAt(s, b.start_at)], '撤回入帳確認');
       break;
     case 'cancel':
       need(isLive(b));
@@ -332,7 +379,7 @@ app.post('/admin/bookings/:id/:action', async (c) => {
       break;
     case 'restore': {
       need((b.status === 'cancelled' || b.status === 'expired') && !b.refunded_at);
-      const status = b.kind === 'block' ? 'active' : b.paid_at || !b.amount ? 'paid' : b.last5 ? 'reported' : 'pending';
+      const status = b.kind === 'block' ? 'active' : b.paid_at || !b.amount ? 'paid' : b.reported_at ? 'reported' : 'pending';
       const r = await c.env.DB.prepare(
         `UPDATE bookings SET status = ?, due_at = ?, dirty = 1, rev = rev + 1 WHERE id = ? AND rev = ? AND NOT ${OVERLAP} RETURNING *`,
       ).bind(status, status === 'pending' ? dueAt(s, b.start_at) : null, b.id, b.rev, b.id, b.end_at, b.start_at).first<Booking>();
@@ -353,22 +400,25 @@ app.post('/admin/bookings/:id/:action', async (c) => {
 const sendAll = async (env: Env, statements: D1PreparedStatement[]) => { if (statements.length) await env.DB.batch(statements); };
 
 app.get('/admin/settings', async (c) => {
-  const [settings, meta, holidays, mails] = await Promise.all([
-    getSettings(c.env),
+  const [settings, telegram, meta, holidays, mails] = await Promise.all([
+    getSettings(c.env), getTelegram(c.env),
     c.env.DB.prepare(`SELECT key, value FROM settings WHERE key IN ('_last_sync', '_sync_error')`).all<{ key: string; value: string }>(),
     c.env.DB.prepare('SELECT date, name FROM holidays WHERE date >= ? ORDER BY date').bind(`${dateOf(Date.now()).slice(0, 4)}-01-01`).all(),
     c.env.DB.prepare(`SELECT id, recipient, subject, status, error FROM mails WHERE status = 'failed' OR (status = 'queued' AND attempts > 0) ORDER BY id DESC LIMIT 20`).all(),
   ]);
   const m = Object.fromEntries(meta.results.map((r) => [r.key, JSON.parse(r.value)]));
-  return c.json({ settings, holidays: holidays.results, mails: mails.results, google: { ready: bridgeReady(c.env), last_sync: m._last_sync ?? null, error: m._sync_error || null } });
+  return c.json({ settings, templates: { list: Object.entries(TEMPLATES).map(([kind, t]) => ({ kind, label: t.label, custom: settings.templates[kind] !== t, ...settings.templates[kind] })), inline: INLINE, blocks: BLOCKS },
+    // token 不回傳給瀏覽器
+    telegram: telegram && { bot: telegram.bot, connected: !!telegram.chat, chat_name: telegram.chat_name, code: telegram.chat ? undefined : telegram.code },
+    holidays: holidays.results, mails: mails.results, google: { ready: bridgeReady(c.env), last_sync: m._last_sync ?? null, error: m._sync_error || null } });
 });
 
 app.put('/admin/settings', async (c) => {
   const d = await body(c);
-  const next = { ...(await getSettings(c.env)) } as Record<string, string | number>;
+  const next = { ...(await getSettings(c.env)) } as unknown as Record<string, string | number>;
   for (const [k, def] of Object.entries(DEFAULTS)) {
     if (d[k] === undefined) continue;
-    next[k] = typeof def === 'number' ? int(d[k], '數值') : text(d[k], '內容', k === 'rules' ? 2000 : 200);
+    next[k] = typeof def === 'number' ? int(d[k], '數值') : text(d[k], '內容', k === 'rules' || k === 'extra_calendars' ? 2000 : 200);
   }
   const s = next as unknown as Settings;
   const hhmm = /^([01]\d|2[0-3]):(00|30)$|^24:00$/;
@@ -377,11 +427,114 @@ app.put('/admin/settings', async (c) => {
   if (s.max_days < 1 || s.max_days > 365) throw new Fail(400, '可提前登記天數需為 1–365');
   if (!s.venue) throw new Fail(400, '請填寫場地名稱');
   s.admin_email = email(s.admin_email, false);
+  s.reply_to = email(s.reply_to, false);
+  if (calendarIds(s.extra_calendars).some((x) => !/^[^\s@\/]+@[^\s@\/]+$/.test(x))) throw new Fail(400, '日曆 ID 格式不正確，應類似 xxxx@group.calendar.google.com');
   s.site_url = s.site_url.replace(/\/+$/, '');
   if (s.site_url && !/^https?:\/\/[^\s/]+$/.test(s.site_url)) throw new Fail(400, '網站網址不正確');
   await c.env.DB.batch(Object.keys(DEFAULTS).map((k) =>
     c.env.DB.prepare('INSERT INTO settings VALUES (?, ?) ON CONFLICT DO UPDATE SET value = excluded.value').bind(k, JSON.stringify(next[k]))));
   return c.json(s);
+});
+
+// ---------- 寄信範本 ----------
+async function readTemplate(c: C) {
+  const d = await body(c), kind = text(d.kind, '範本', 20, true);
+  if (!(kind in TEMPLATES)) throw new Fail(404, '沒有這個範本');
+  const t = { subject: text(d.subject, '主旨', 150, kind !== 'payment').replace(/\s+/g, ' '), body: text(d.body, '內容', 5000, true) };
+  const bad = unknownFields(`${t.subject}\n${t.body}`);
+  if (bad.length) throw new Fail(400, `不認得的欄位：${bad.map((x) => `{${x}}`).join('、')}`);
+  const misplaced = `${t.subject}\n${t.body}`.split('\n').find((l) => BLOCKS.some((k) => l.includes(`{${k}}`) && l.trim() !== `{${k}}`));
+  if (misplaced) throw new Fail(400, `「${misplaced.trim().slice(0, 30)}」裡的區塊需要獨立一行`);
+  if (kind === 'payment' && BLOCKS.some((k) => t.body.includes(`{${k}}`))) throw new Fail(400, '付款資訊區塊裡不能再放其他區塊');
+  return { kind, t };
+}
+/** 用假資料呈現範本；付款資訊區塊放在「登記成功」信裡看 */
+function sample(s: Settings, kind: string, t: { subject: string; body: string }) {
+  const start = at(addDays(dateOf(Date.now()), 7), 840);
+  const b = { id: '', code: 'ABC234', token: '0'.repeat(32), kind: 'booking', status: ['paid', 'reported', 'cancelled', 'expired'].includes(kind) ? kind : 'pending', title: '聲樂個別課', name: '王小明', email: '', phone: '', note: '',
+    start_at: start, end_at: start + 3 * 3600_000, amount: 2000, due_at: Date.now() + 48 * 3600_000, last5: '12345' } as Booking;
+  return render(kind === 'payment' ? 'created' : kind, { ...s, templates: { ...s.templates, [kind]: t } }, b, { message: '可以提早 10 分鐘進場，沒問題。', list: [b] });
+}
+app.post('/admin/templates/preview', async (c) => { const { kind, t } = await readTemplate(c); return c.json(sample(await settingsWithUrl(c), kind, t)); });
+app.post('/admin/templates/test', async (c) => {
+  const { kind, t } = await readTemplate(c);
+  const s = await settingsWithUrl(c);
+  if (!bridgeReady(c.env) || !s.admin_email) throw new Fail(400, '請先連接 Google 並填寫管理者 Email');
+  const m = sample(s, kind, t);
+  try { await callGoogle(c.env, 'mail', { to: s.admin_email, subject: `[測試] ${m.subject}`, html: m.html, name: s.venue }); } catch (e) { throw new Fail(502, `寄信失敗：${(e as Error).message}`); }
+  return c.json({ ok: true });
+});
+app.put('/admin/templates', async (c) => {
+  const { kind, t } = await readTemplate(c);
+  await c.env.DB.prepare('INSERT INTO templates VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET subject = excluded.subject, body = excluded.body').bind(kind, t.subject, t.body).run();
+  return c.json({ ok: true });
+});
+app.delete('/admin/templates/:kind', async (c) => {
+  await c.env.DB.prepare('DELETE FROM templates WHERE kind = ?').bind(c.req.param('kind')).run();
+  return c.json({ ok: true });
+});
+
+// ---------- Telegram ----------
+app.post('/admin/telegram', async (c) => {
+  const d = await body(c);
+  await connectTelegram(c.env, text(d.token, 'Token', 100, true), new URL(c.req.url).origin, randomHex(8), randomHex(24));
+  return c.json({ ok: true });
+});
+app.delete('/admin/telegram', async (c) => {
+  const t = await getTelegram(c.env);
+  if (t) await tg(c.env, t.token, 'deleteWebhook', {}).catch(() => {});
+  await c.env.DB.prepare(`DELETE FROM settings WHERE key = '_telegram'`).run();
+  return c.json({ ok: true });
+});
+app.post('/admin/telegram/test', async (c) => {
+  const t = await getTelegram(c.env);
+  if (!t?.chat) throw new Fail(400, '尚未完成 Telegram 綁定');
+  try { await tg(c.env, t.token, 'sendMessage', { chat_id: t.chat, text: '✅ 測試成功，之後的通知會傳到這裡。' }); } catch (e) { throw new Fail(502, (e as Error).message); }
+  return c.json({ ok: true });
+});
+
+interface TgMessage { message_id: number; text?: string; chat: { id: number; title?: string; first_name?: string }; reply_to_message?: { message_id: number } }
+app.post('/telegram', async (c) => {
+  const t = await getTelegram(c.env);
+  if (!t || (await sha256(c.req.header('x-telegram-bot-api-secret-token') ?? '')) !== (await sha256(t.secret))) throw new Fail(403, '拒絕存取');
+  const u = await c.req.json<{ message?: TgMessage; callback_query?: { id: string; data?: string; from: { first_name?: string }; message?: TgMessage } }>();
+  const say = (chat: number, message: string, replyTo?: number) =>
+    tg(c.env, t.token, 'sendMessage', { chat_id: chat, text: message, ...(replyTo ? { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } } : {}) }).catch((e) => console.error(e.message));
+  const q = u.callback_query, m = u.message;
+  if (q) {
+    let answer = '這個聊天室沒有權限';
+    const [, id, rev] = q.data?.match(/^ok:([0-9a-f]{32}):(\d+)$/) ?? [];
+    if (id && t.chat && q.message?.chat.id === t.chat) {
+      try {
+        const b = await confirmPaid(c.env, await getSettings(c.env), id, Number(rev), 'admin', `（Telegram：${q.from.first_name ?? ''}）`);
+        answer = '已確認入帳，並通知借用者';
+        await tg(c.env, t.token, 'editMessageReplyMarkup', { chat_id: t.chat, message_id: q.message.message_id }).catch(() => {});
+        await say(t.chat, `✅ 已確認 ${b.name} 的 ${money(b.amount)} 入帳。按錯的話，可到後台「撤回入帳」。`, q.message.message_id);
+        later(c);
+      } catch (e) { if (!(e instanceof Fail)) throw e; answer = e.message; }
+    }
+    await tg(c.env, t.token, 'answerCallbackQuery', { callback_query_id: q.id, text: answer, show_alert: true }).catch(() => {});
+  } else if (m) {
+    const code = m.text?.match(/^\/start(?:@\w+)?\s+([0-9a-f]{16})$/)?.[1];
+    if (code) {
+      if (t.chat || code !== t.code) await say(m.chat.id, '連結已失效，請到後台重新連接。');
+      else {
+        await saveTelegram(c.env, { ...t, chat: m.chat.id, chat_name: m.chat.title ?? m.chat.first_name ?? '', code: '' });
+        await say(m.chat.id, '✅ 已連接。新登記、付款回報和借用者的留言都會傳到這裡；直接「回覆」某則訊息，就會寄信給對方。');
+      }
+    } else if (m.chat.id === t.chat && m.reply_to_message) {
+      const r = await c.env.DB.prepare('SELECT booking_id FROM telegram WHERE message_id = ? ORDER BY id DESC LIMIT 1').bind(m.reply_to_message.message_id).first<{ booking_id: string | null }>();
+      if (!r?.booking_id) await say(t.chat, '這則訊息沒有對應的借用，無法代為回覆。', m.message_id);
+      else if (!m.text) await say(t.chat, '目前只能用文字回覆。', m.message_id);
+      else {
+        const b = await findBooking(c.env, 'id', r.booking_id);
+        await reply(c.env, await getSettings(c.env), b, m.text.slice(0, 2000), 'telegram', `tg:${m.chat.id}:${m.message_id}`);
+        await say(t.chat, b.email ? `📨 已回覆 ${b.name || b.email}` : '這筆借用沒有 Email，對方只能在網頁上看到。', m.message_id);
+        later(c);
+      }
+    } else if (m.chat.id === t.chat && m.text && !m.chat.title) await say(t.chat, '要回覆借用者，請長按那則訊息選「回覆」。');
+  }
+  return c.json({ ok: true });
 });
 
 app.post('/admin/holidays', async (c) => {
@@ -408,6 +561,11 @@ app.post('/admin/holidays/import', async (c) => {
 
 app.post('/admin/sync', async (c) => {
   if (!bridgeReady(c.env)) throw new Fail(503, '尚未連接 Google：請依 README 設定 GAS_URL 與 GAS_SECRET');
+  const s = await getSettings(c.env);
+  if (s.extra_calendars) {
+    const v = await callGoogle<{ version: number }>(c.env, 'version').catch(() => null);
+    if (!v) throw new Fail(409, 'Apps Script 還是舊版，請更新 Code.gs 並建立新版本（步驟見 README）');
+  }
   const error = await sync(c.env);
   if (error) throw new Fail(502, `同步失敗：${error}`);
   return c.json({ ok: true });
@@ -417,7 +575,7 @@ app.post('/admin/test-mail', async (c) => {
   const s = await settingsWithUrl(c);
   if (!s.admin_email) throw new Fail(400, '請先填寫並儲存管理者 Email');
   try {
-    await callGoogle(c.env, 'mail', { to: s.admin_email, subject: `【${s.venue}】測試信`, html: '<p>寄信功能正常。</p>', name: s.venue });
+    await callGoogle(c.env, 'mail', { to: s.admin_email, subject: `【${s.venue}】測試信`, html: '<p>寄信功能正常。</p>', name: s.venue, replyTo: s.reply_to || undefined });
   } catch (e) { throw new Fail(502, `寄信失敗：${(e as Error).message}`); }
   return c.json({ ok: true });
 });
@@ -456,14 +614,21 @@ async function queueReminders(env: Env, s: Settings) {
 
 export default {
   fetch: app.fetch,
+  email: (message, env) => handleEmail(message, env),
   async scheduled(_event, env) {
     // 先同步，才不會對剛在 Google 改期或刪除的借用寄出過時的提醒
     if (bridgeReady(env)) await sync(env);
     const s = await getSettings(env);
     await expireUnpaid(env, s);
     await queueReminders(env, s);
-    await flushMails(env, 20);
+    await deliver(env, 20);
     await push(env).catch((e) => console.error('push', e));
-    await env.DB.prepare(`DELETE FROM mails WHERE status IN ('sent','failed') AND created_at < ?`).bind(Date.now() - 60 * 86400_000).run();
+    const old = Date.now() - 60 * 86400_000;
+    await env.DB.batch([
+      env.DB.prepare(`DELETE FROM mails WHERE status IN ('sent','failed') AND created_at < ?`).bind(old),
+      env.DB.prepare('DELETE FROM telegram WHERE created_at < ?').bind(old),
+      // 水單含帳戶資料，保留一年
+      env.DB.prepare('DELETE FROM files WHERE created_at < ?').bind(Date.now() - 365 * 86400_000),
+    ]);
   },
 } satisfies ExportedHandler<Env>;

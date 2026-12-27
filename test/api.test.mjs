@@ -12,10 +12,22 @@ import { addDays, at, dateOf, weekday } from '../public/shared.js';
 const PORT = 8799, BASE = `http://localhost:${PORT}`, H = 3600_000;
 const dir = mkdtempSync(join(tmpdir(), 'calander-'));
 const events = new Map(), mails = [];
+const sent = []; // Telegram 收到的呼叫
+let hookSecret = '';
 let worker, google, db, cookie = '', googleDown = false, clock = Date.now();
 const tick = () => new Date((clock = Math.max(clock + 1, Date.now()))).toISOString();
 
 function fakeGoogle(req, res) {
+  if (req.url.startsWith('/bot')) {
+    const method = req.url.split('/').pop(), parts = [];
+    return req.on('data', (d) => parts.push(d)).on('end', () => {
+      const text = Buffer.concat(parts).toString('latin1'), json = req.headers['content-type'].includes('json');
+      const b = json ? JSON.parse(Buffer.concat(parts).toString()) : { raw: text };
+      if (method === 'setWebhook') hookSecret = b.secret_token;
+      sent.push({ method, id: sent.length + 100, ...b });
+      res.end(JSON.stringify({ ok: true, result: { username: 'demo_bot', url: '', message_id: sent.length + 99 } }));
+    });
+  }
   let raw = '';
   req.on('data', (d) => (raw += d)).on('end', () => {
     const q = JSON.parse(raw);
@@ -37,6 +49,12 @@ const call = async (path, body, { method, admin } = {}) => {
   });
   return { status: r.status, data: await r.json(), headers: r.headers };
 };
+const say = async (token, fields, photo) => {
+  const f = new FormData(); f.set('token', token); for (const [k, v] of Object.entries(fields)) f.set(k, v);
+  if (photo) f.set('photo', new File([photo], 'x.jpg', { type: 'image/jpeg' }));
+  const res = await fetch(`${BASE}/api/my/message`, { method: 'POST', body: f, headers: { 'cf-connecting-ip': `10.1.0.${Math.floor(Math.random() * 250)}` } });
+  return { status: res.status, data: await res.json() };
+};
 const admin = (path, body, method) => call(path, body, { admin: true, method });
 const cron = async () => { const r = await fetch(`${BASE}/__scheduled?cron=*`); assert.equal(r.status, 200); await r.text(); };
 const until = async (fn, what) => { for (let i = 0; i < 100; i++) { const v = await fn(); if (v) return v; await new Promise((r) => setTimeout(r, 50)); } assert.fail(`等不到：${what}`); };
@@ -53,7 +71,7 @@ before(async () => {
   google = createServer(fakeGoogle).listen(0);
   execFileSync('npx', ['wrangler', 'd1', 'migrations', 'apply', 'calander919', '--local', '--persist-to', dir], { stdio: 'pipe', env: { ...process.env, CI: '1' } });
   worker = spawn('npx', ['wrangler', 'dev', '--test-scheduled', '--port', PORT, '--persist-to', dir,
-    '--var', 'ADMIN_PASSWORD:pw', '--var', `GAS_URL:http://localhost:${google.address().port}/`, '--var', 'GAS_SECRET:gas-secret'], { stdio: 'pipe', detached: true, env: { ...process.env, CI: '1' } });
+    '--var', 'ADMIN_PASSWORD:pw', '--var', `GAS_URL:http://localhost:${google.address().port}/`, '--var', 'GAS_SECRET:gas-secret', '--var', `TELEGRAM_API:http://localhost:${google.address().port}`], { stdio: 'pipe', detached: true, env: { ...process.env, CI: '1' } });
   let out = '';
   worker.stdout.on('data', (d) => (out += d)); worker.stderr.on('data', (d) => (out += d));
   for (let i = 0; ; i++) {
@@ -90,8 +108,9 @@ test('登記 → 回報 → 確認入帳，信件與日曆同步', async () => {
   await synced(token);
   assert.equal(events.get(row(token).gcal_id).title, '聲樂課');
 
-  assert.equal((await call('/my/report', { token, last5: '12a45' })).status, 400);
-  assert.equal((await call('/my/report', { token, last5: '12345' })).data.status, 'reported');
+  assert.equal((await say(token, { report: '1', last5: '12a45' })).status, 400);
+  assert.equal((await say(token, { report: '1' })).status, 400, '末五碼或照片至少一項');
+  assert.equal((await say(token, { report: '1', last5: '12345' })).data.status, 'reported');
   const p = await admin('/admin/payments');
   assert.equal(p.data.reported.length, 1);
   assert.equal((await admin(`/admin/bookings/${p.data.reported[0].id}/confirm`, {})).data.status, 'paid');
@@ -214,4 +233,92 @@ test('取消已付款 → 待退款 → 已退款；查詢信', async () => {
   assert.equal((await call('/my/lookup', { email: 'A@example.com' })).status, 200);
   await until(() => subject('a@example.com', '借用紀錄')[0], '查詢信');
   assert.equal((await call('/my/lookup', { email: 'nobody@example.com' })).status, 200);
+});
+
+// ---------- 範本、訊息、Telegram、回信 ----------
+const JPG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(9000, 7)]);
+const telegram = async (body, secret = hookSecret) => {
+  const r = await fetch(`${BASE}/api/telegram`, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': secret } });
+  return r.status;
+};
+const email = async (from, subject, text, photo, id = Math.random()) => {
+  const raw = [`From: <${from}>`, 'To: <pmc@example.com>', `Subject: =?utf-8?B?${Buffer.from(subject).toString('base64')}?=`, `Message-ID: <${id}@t>`, 'MIME-Version: 1.0', 'Content-Type: multipart/mixed; boundary=XX', '',
+    '--XX', 'Content-Type: text/plain; charset=utf-8', 'Content-Transfer-Encoding: base64', '', Buffer.from(text).toString('base64'),
+    ...(photo ? ['--XX', 'Content-Type: image/jpeg; name="slip.jpg"', 'Content-Disposition: attachment; filename="slip.jpg"', 'Content-Transfer-Encoding: base64', '', photo.toString('base64').replace(/.{76}/g, '$&\r\n')] : []), '--XX--', ''].join('\r\n');
+  const r = await fetch(`${BASE}/cdn-cgi/handler/email?from=${encodeURIComponent(from)}&to=pmc@example.com`, { method: 'POST', body: raw });
+  assert.ok(r.ok, await r.text());
+};
+const tgText = (word) => sent.filter((m) => m.method === 'sendMessage' && m.text.includes(word));
+let nextDay;
+const later = async (start, mail) => { nextDay ??= addDays(day, 7); const r = await call('/bookings', { title: '排練', name: '小華', phone: '09', email: mail, note: '', start: at(nextDay, start * 60), end: at(nextDay, start * 60 + 60), amount: 1000 }); assert.equal(r.status, 201, r.data.error); return r.data.token; };
+
+test('範本：可編輯、擋錯字、內容不會變成 HTML、可恢復', async () => {
+  assert.equal((await admin('/admin/templates', { kind: 'paid', subject: 'x', body: '{姓明}' }, 'PUT')).status, 400);
+  assert.equal((await admin('/admin/templates', { kind: 'paid', subject: 'x', body: '前面 {借用明細}' }, 'PUT')).status, 400);
+  const body = '# 收到囉\n{姓名} <b>謝謝</b>\n\n{借用明細}';
+  const p = await admin('/admin/templates/preview', { kind: 'paid', subject: '入帳 {時段}', body });
+  assert.match(p.data.html, /收到囉[\s\S]*王小明 &#60;b&#62;謝謝/);
+  assert.equal((await admin('/admin/templates', { kind: 'paid', subject: '自訂 {姓名}', body }, 'PUT')).status, 200);
+  assert.equal((await admin('/admin/settings')).data.templates.list.find((t) => t.kind === 'paid').custom, true);
+  await admin('/admin/templates/paid', undefined, 'DELETE');
+  assert.equal((await admin('/admin/settings')).data.templates.list.find((t) => t.kind === 'paid').custom, false);
+});
+
+test('Telegram：綁定、留言轉送、直接回覆、水單與確認入帳', async () => {
+  assert.equal((await admin('/admin/telegram', { token: 'bad' })).status, 400);
+  assert.equal((await admin('/admin/telegram', { token: '123456:' + 'A'.repeat(35) })).status, 200);
+  const info = (await admin('/admin/settings')).data;
+  assert.ok(!JSON.stringify(info).includes('A'.repeat(35)), 'token 不外流');
+  assert.equal(await telegram({ message: { message_id: 1, text: `/start ${info.telegram.code}`, chat: { id: 9 } } }, 'wrong'), 403);
+  await telegram({ message: { message_id: 1, text: '/start 0000000000000000', chat: { id: 666 } } });
+  assert.equal((await admin('/admin/settings')).data.telegram.connected, false, '錯的代碼不能綁定');
+  await telegram({ message: { message_id: 1, text: `/start ${info.telegram.code}`, chat: { id: 9, first_name: '管理者' } } });
+  assert.equal((await admin('/admin/settings')).data.telegram.connected, true);
+
+  const token = await later(9, 'tg@example.com');
+  await until(() => tgText('新登記')[0], '新登記通知');
+  assert.equal((await say(token, { text: '有譜架嗎？' })).status, 200);
+  const m = await until(() => tgText('有譜架嗎')[0], '留言轉送');
+  await until(() => db.prepare('SELECT 1 FROM telegram WHERE message_id = ?').get(m.id), '記下訊息編號');
+  const back = { message: { message_id: 50, text: '有兩支', chat: { id: 9 }, reply_to_message: { message_id: m.id } } };
+  await telegram({ message: { ...back.message, message_id: 51, text: '冒充', chat: { id: 666 } } });
+  await telegram(back); await telegram(back);
+  await until(() => subject('tg@example.com', '管理者回覆')[0], '回覆信');
+  assert.match(subject('tg@example.com', '管理者回覆')[0].html, /有兩支/);
+  const mine = (await call('/my', { tokens: [token] })).data[0];
+  assert.deepEqual(mine.messages.map((x) => x.body), ['有兩支', '有譜架嗎？'], '重送不重複，陌生聊天室無效');
+
+  assert.equal((await say(token, { report: '1' }, Buffer.from('<html>'.repeat(2000)))).status, 400, '不是圖片');
+  assert.equal((await say(token, { report: '1' }, JPG)).data.status, 'reported');
+  const pay = await until(() => tgText('付款待確認').find((x) => x.text.includes('小華')), '付款通知');
+  await until(() => sent.find((x) => x.method === 'sendPhoto'), '水單照片');
+  const data = pay.reply_markup.inline_keyboard[0][0].callback_data;
+  await telegram({ callback_query: { id: 'q0', data, from: {}, message: { message_id: pay.id, chat: { id: 666 } } } });
+  assert.equal(row(token).status, 'reported', '陌生聊天室不能確認');
+  const file = (await admin(`/admin/payments`)).data.reported.find((b) => b.token === token).files;
+  const url = `${BASE}/api/admin/files/${JSON.parse(file)[0].id}`;
+  assert.equal((await fetch(url)).status, 401);
+  const img = await fetch(url, { headers: { cookie } });
+  assert.equal(img.headers.get('content-type'), 'image/jpeg'); assert.equal((await img.arrayBuffer()).byteLength, JPG.length);
+  await telegram({ callback_query: { id: 'q1', data, from: { first_name: 'A' }, message: { message_id: pay.id, chat: { id: 9 } } } });
+  assert.equal(row(token).status, 'paid');
+  await telegram({ callback_query: { id: 'q2', data, from: {}, message: { message_id: pay.id, chat: { id: 9 } } } });
+  assert.equal(sent.filter((x) => x.callback_query_id === 'q2')[0].text.includes('已經變更'), true);
+});
+
+test('回信：末五碼與照片算付款回報，引用原文與冒名不算', async () => {
+  const token = await later(11, 'mail@example.com');
+  const re = `Re: 登記成功（編號 ${row(token).code}）`;
+  await email('evil@example.com', re, '末五碼 99999');
+  assert.equal(row(token).status, 'pending', '寄件人不符不處理');
+  await email('mail@example.com', re, '請問可以提早到嗎？\n\n王 <x@y.com> 於 2027年1月1日 週五 寫道：\n> 帳號 12345');
+  assert.equal(row(token).status, 'pending', '引用裡的數字不算');
+  await until(() => tgText('可以提早到嗎')[0], '回信轉送');
+  assert.ok(!tgText('可以提早到嗎')[0].text.includes('寫道'));
+  await email('mail@example.com', re, '已匯款，後五碼 54321', JPG, 'same');
+  await email('mail@example.com', re, '已匯款，後五碼 54321', JPG, 'same');
+  assert.equal(row(token).status, 'reported'); assert.equal(row(token).last5, '54321');
+  assert.equal(db.prepare('SELECT count(*) n FROM files WHERE booking_id = ?').get(row(token).id).n, 1);
+  const inbox = await admin('/admin/inbox');
+  assert.ok(inbox.data.unread >= 3); assert.ok(inbox.data.list.some((x) => x.sender === 'evil@example.com' && !x.booking_id));
 });
